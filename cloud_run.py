@@ -42,6 +42,9 @@ def choose(cfg,mode,day=None):
     enabled=list(dict.fromkeys(cfg['enabled']+(['rapid-release'] if 'rapid' in cfg['approved_providers'] else [])))
     day=day or dt.datetime.now(dt.timezone.utc).date()
     if mode in ('validate','publish-only'):return []
+    if mode=='argo-only':
+        if 'argo' not in enabled:raise ValueError('Argo collector is not enabled')
+        return ['argo']
     if mode=='operational':enabled=[x for x in enabled if x not in HISTORY]
     elif mode=='historical':enabled=[x for x in enabled if x in HISTORY]
     elif mode=='auto' and day.weekday()!=0:enabled=[x for x in enabled if x not in HISTORY]
@@ -67,7 +70,7 @@ def validate(website):
     print(f'Coverage guard passed: {len(snap["series"])} series, {len(snap.get("maps",[]))} maps, {len(snap.get("figures",[]))} figures',flush=True)
     return len(snap['series'])
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--mode',choices=['validate','operational','historical','full','auto','publish-only'],required=True);ap.add_argument('--website',type=Path,required=True);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--mode',choices=['validate','operational','historical','full','auto','publish-only','argo-only'],required=True);ap.add_argument('--website',type=Path,required=True);a=ap.parse_args()
     cfg=config(ROOT/'config.json');fail=[];skipped=[]
     if a.mode!='validate':
         (STATE/'cloud-diagnostics.txt').unlink(missing_ok=True)
@@ -75,7 +78,7 @@ def main():
     for job in jobs:
         left=int(deadline-time.monotonic())
         if left<60:skipped.append(job);continue
-        limit=min(left,15*60 if job=='argo' else 50*60 if job in ('gfs-departure','operational-departure','era5-maps','ocean-history') else 30*60)
+        limit=min(left,25*60 if job=='argo' else 50*60 if job in ('gfs-departure','operational-departure','era5-maps','ocean-history') else 30*60)
         rc=run(job,[sys.executable,'update.py','--only',job,'--no-publish'],limit)
         if rc:
             fail.append(job)

@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Validate (read-only), update operational/history, full update, or publish existing checkpoint"
+        description: "Validate (read-only), update operational/history, Argo only, full update, or publish existing checkpoint"
         type: choice
         default: validate
-        options: [validate, operational, historical, full, publish-only]
+        options: [validate, operational, historical, full, publish-only, argo-only]
   schedule:
     - cron: '23 13 * * *'
 permissions:
@@ -71,7 +71,7 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: python cloud_state.py save --gc
       - name: Publish validated website update
-        if: env.MODE != 'validate' && vars.CLOUD_PUBLISH == 'true'
+        if: env.MODE != 'validate' && env.MODE != 'argo-only' && vars.CLOUD_PUBLISH == 'true'
         env:
           PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
           CLOUD_PUBLISH: ${{ vars.CLOUD_PUBLISH }}

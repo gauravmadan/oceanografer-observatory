@@ -69,6 +69,101 @@ class ArgoCacheTests(unittest.TestCase):
             self.assertTrue(good.exists())
             self.assertFalse(gdac.cache_path(cache, second, REV).exists())
 
+    def test_alternate_index_revision_must_match(self):
+        other = FILE.replace("_232", "_233")
+        blank = FILE.replace("_232", "_234")
+        expected = [(FILE, REV), (other, REV), (blank, "unknown-abc")]
+        mirror = [(FILE, REV), (other, "20261228130000"), (blank, "unknown-abc")]
+        self.assertEqual(gdac.matching_records(expected, mirror), [(FILE, REV)])
+
+    def test_aws_index_and_profile_paths(self):
+        calls = []
+        class Response(io.BytesIO):
+            headers = {}
+        def get(req, **kwargs):
+            calls.append(req.full_url)
+            if req.full_url.endswith(".txt.gz"):
+                raise gdac.urllib.error.HTTPError(req.full_url, 404, "missing", {}, None)
+            if req.full_url.endswith(".txt"):
+                return Response((gdac.HEADER + "\n" + row()).encode())
+            return Response(b"CDF\x01mock-netcdf-fixture")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(gdac.urllib.request, "urlopen", side_effect=get):
+            self.assertEqual(gdac.fetch_index_at("Euro-Argo AWS", gdac.AWS_ROOT, BOX), [(FILE, REV)])
+            gdac.download_profiles(gdac.AWS_ROOT, tmp, [(FILE, REV)], budget=5)
+        self.assertEqual(calls, [gdac.AWS_ROOT + "/idx/ar_index_global_prof.txt.gz",
+                                 gdac.AWS_ROOT + "/idx/ar_index_global_prof.txt",
+                                 gdac.AWS_ROOT + "/dac/" + FILE])
+
+    def test_bootstrap_uses_cache_and_matching_aws_then_primary(self):
+        second = FILE.replace("_232", "_233")
+        third = FILE.replace("_232", "_234")
+        expected = [(FILE, REV), (second, REV), (third, REV)]
+        primary = gdac.MIRRORS[0]
+        seen = []
+        def transfer(root, cache, records, **kwargs):
+            seen.append((root, list(records)))
+            for f, r in records:
+                gdac.cache_path(cache, f, r).write_bytes(b"CDF\x01validfixture")
+            return []
+        def index(name, root, region, **kwargs):
+            self.assertEqual(root, gdac.AWS_ROOT)
+            return [(second, REV), (third, "20261228130000")]
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            gdac.cache_path(cache, FILE, REV).write_bytes(b"CDF\x01validfixture")
+            with patch.object(gdac, "BOOTSTRAP_THRESHOLD", 1), \
+                 patch.object(gdac, "fetch_index", return_value=(*primary, expected)), \
+                 patch.object(gdac, "fetch_index_at", side_effect=index), \
+                 patch.object(gdac, "download_round", side_effect=transfer):
+                source, paths = gdac.cached_window(BOX, cache)
+            self.assertEqual(len(paths), 3)
+            self.assertIn("Euro-Argo AWS", source)
+            self.assertEqual(seen, [(gdac.AWS_ROOT, [(second, REV)]),
+                                    (primary[1], [(third, REV)])])
+
+    def test_failed_primary_resumes_via_matching_mirror_only(self):
+        second = FILE.replace("_232", "_233")
+        expected = [(FILE, REV), (second, REV)]
+        primary = gdac.MIRRORS[0]
+        seen = []
+        def transfer(root, cache, records, **kwargs):
+            seen.append((root, list(records)))
+            if root == primary[1]:
+                gdac.cache_path(cache, FILE, REV).write_bytes(b"CDF\x01validfixture")
+                return ["primary refused"]
+            for f, r in records:
+                gdac.cache_path(cache, f, r).write_bytes(b"CDF\x01validfixture")
+            return []
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(gdac, "fetch_index", return_value=(*primary, expected)), \
+             patch.object(gdac, "fetch_index_at", return_value=expected), \
+             patch.object(gdac, "download_round", side_effect=transfer):
+            _, paths = gdac.cached_window(BOX, tmp)
+            self.assertEqual(len(paths), 2)
+        self.assertEqual(seen, [(primary[1], expected),
+                                (gdac.AWS_ROOT, [(second, REV)])])
+
+    def test_circuit_stops_new_requests_after_failures(self):
+        records = [(FILE.replace("_232", f"_{n:03d}"), REV) for n in range(10, 30)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            gdac, "fetch_one", side_effect=RuntimeError("refused")
+        ) as fetch:
+            errors = gdac.download_round("https://example.invalid", tmp, records,
+                                         workers=1, budget=5)
+            self.assertEqual(fetch.call_count, gdac.CIRCUIT_FAILURES)
+            self.assertTrue(any("circuit opened" in err for err in errors))
+
+    def test_throttle_stops_new_requests_without_bypassing_revision_check(self):
+        records = [(FILE.replace("_232", f"_{n:03d}"), REV) for n in range(10, 30)]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            gdac.urllib.request, "urlopen",
+            side_effect=gdac.urllib.error.HTTPError("https://example.invalid", 429, "rate limited", {}, None)
+        ) as fetch:
+            errors = gdac.download_round("https://example.invalid", tmp, records,
+                                         workers=1, budget=5)
+            self.assertEqual(fetch.call_count, 1)
+            self.assertTrue(any("circuit opened" in err for err in errors))
+
 
 class ArgoScientificTests(unittest.TestCase):
     def test_core_profile_decode_and_adjusted_qc(self):

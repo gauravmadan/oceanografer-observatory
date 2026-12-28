@@ -37,6 +37,13 @@ class TwoSegment(unittest.TestCase):
         self.assertEqual(period_kind('glorys_spna_sss_monthly'),'monthly')
         self.assertTrue({'gfs','ostia','operational-ocean','operational-departure'}<=JOBS)
         self.assertIn('--no-departure',command('gfs',{'approved_providers':['noaa'],'sst_days':7,'marine_mld_dataset':'fixture'}))
+    def test_argo_only_mode(self):
+        with patch.dict(os.environ):
+            from cloud_run import choose
+        cfg={'enabled':['pulse','argo','gfs'],'approved_providers':['rapid']}
+        self.assertEqual(choose(cfg,'argo-only'),['argo'])
+        self.assertEqual(choose(cfg,'historical'),['rapid-release'])
+        with self.assertRaises(ValueError):choose({'enabled':['gfs'],'approved_providers':[]},'argo-only')
     def test_gfs_index(self):
         d=dt.date(2026,12,27)
         idx=b'579:100:d=2026122700:TMP:surface:anl:\n580:200:d=2026122700:TMP:2 m above ground:anl:\n581:444:d=2026122700:RH:2 m above ground:anl:\n'

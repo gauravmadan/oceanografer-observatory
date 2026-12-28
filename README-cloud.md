@@ -114,7 +114,9 @@ validation. It cannot update R2 or the public website in this mode.
 
 Then run **operational**. This allows source fetches and persists a new private
 checkpoint, but does not publish while CLOUD_PUBLISH is unset. Run **historical**
-for the RAPID release check and retrospective ocean history. A red run caused by a
+for the RAPID release check and retrospective ocean history. Use **argo-only** for a
+manual Argo retry; it saves a validated private checkpoint but never publishes to
+the website. A red run caused by a
 single independent provider can still retain a validated checkpoint; see the run
 summary. Private source diagnostics (when a checkpoint was committed) can be read
 locally with:
@@ -167,6 +169,12 @@ Do not leave both cloud and Mac publishers enabled.
 
 ## Operation and limits
 
+- Argo uses the authoritative GDAC index and retains individual revision-keyed
+  profile files in the private checkpoint. For a large backlog it can download
+  matching revisions from the official Euro-Argo daily AWS mirror; a mismatched
+  or missing revision is never silently substituted. Interrupted downloads are
+  resumed from the checkpoint, and a failing/throttling mirror stops receiving
+  new requests for the rest of that round. No incomplete profile window is used.
 - The full current checkpoint is restored into each fresh runner; only new or
   changed content-addressed blobs are uploaded. External providers are still
   queried according to each collector's existing freshness logic, not blindly
