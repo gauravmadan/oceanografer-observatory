@@ -1,0 +1,32 @@
+// Smoke-test rendering logic with a minimal DOM and canvas shim, not visual browser QA.
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const noop=()=>{};
+function E(tag){this.tag=tag;this.children=[];this.dataset={};this.style={};this.classList={toggle:noop,add:noop};this.clientWidth=600;this.clientHeight=300;this.setAttribute=noop;this.removeAttribute=noop;this.append=(...a)=>this.children.push(...a);this.replaceChildren=(...a)=>this.children=a;this.addEventListener=noop;this.getContext=()=>new Proxy({},{get:()=>noop,set:()=>true});this.getBoundingClientRect=()=>({left:0,top:0});}
+const buttons=['overview','operational','live-climate','live-ocean','live-cryosphere','archive','climate','ocean','circulation','cryosphere','research','methods'].map(t=>{let e=new E;e.dataset.tab=t;return e});
+const status=new E, content=new E;const document={createElement:(tag)=>new E(tag),querySelector:s=>s==='#content'?content:status,querySelectorAll:()=>buttons};
+const w={devicePixelRatio:1,addEventListener:noop,scrollTo:noop};
+const fixture={schema:1,generated:'2026-12-25T10:00:00Z',figures:[{kind:'seasonal',section:'cryosphere',title:'Test seasonal',file:'maps/fixture.png',source:'Fixture'}],series:[{id:'duacs_spna_sla_m',title:'Sparse SLA',unit:'m',section:'ocean',source:'Fixture',definition:'Fixture',points:[['2025-01-01',0.1]]},{id:'rapid_amoc_sv',title:'Test only',unit:'Sv',section:'circulation',source:'Fixture',source_url:'https://example.invalid',definition:'Fixture',points:[['2025-01-01',12],['2025-02-01',14]]}],maps:[],india:{weather:{valid:'2026-12-25T12:00:00+05:30',source:'Fixture',grid:[{lat:28,lon:76,rain:1,rain_date:'2026-12-25',cloud:45,visibility:400,fog:true}],cities:[]},air:{valid:'2026-12-25T12:00:00+05:30',source:'Fixture',grid:[{lat:28,lon:76,pm25:23}],cities:[]}},research:[]};
+const context=vm.createContext({document,window:w,history:{replaceState:noop},location:{hash:''},requestAnimationFrame:fn=>fn(),fetch:async()=>({ok:true,json:async()=>fixture}),setTimeout,clearTimeout,console,Date,Math});
+fixture.series.push({id:'rapid_mht_pw',title:'Heat transport',unit:'PW',section:'circulation',source:'Fixture',definition:'Monthly',points:Array.from({length:24},(_,i)=>[new Date(Date.UTC(2004,3+i,1)).toISOString(),1.2]),annual_mean:[['2005-07-01T00:00:00Z',1.2]]});
+fixture.series.push({id:'op_spna_thetao_500m',title:'Operational temperature',unit:'°C',section:'ocean',source:'Fixture',definition:'Model',points:[['2025-01-01',8]]},{id:'glorys_spna_sss_monthly',title:'GLORYS historical salinity',unit:'1',section:'ocean',source:'Fixture',definition:'Monthly',points:[['2020-01-01',35]]});
+vm.runInContext(fs.readFileSync('observatory/app.js','utf8'),context);
+setTimeout(()=>{for(const tab of buttons.map(b=>b.dataset.tab)){vm.runInContext('go('+JSON.stringify(tab)+')',context);assert(content.children.length>0)}const walk=e=>[e,...e.children.flatMap(walk)];vm.runInContext('go("circulation")',context);assert(walk(content).some(e=>e.tag==='input'&&e.type==='checkbox'&&e.checked===false));assert(walk(content).some(e=>e.textContent==='Annual mean'));assert(!walk(content).some(e=>String(e.textContent).includes('12-month running mean')));vm.runInContext('go("live-ocean")',context);assert(!walk(content).some(e=>e.tag==='canvas'));assert(walk(content).some(e=>e.textContent==='Sparse SLA'));assert(walk(content).some(e=>e.textContent==='Operational temperature'));assert(!walk(content).some(e=>e.textContent==='GLORYS historical salinity'));vm.runInContext('go("ocean")',context);assert(walk(content).some(e=>e.textContent==='GLORYS historical salinity'));assert(!walk(content).some(e=>e.textContent==='Operational temperature'));vm.runInContext('go("india")',context);assert.equal(vm.runInContext('active',context),'overview');assert(!content.children.some(e=>e.tag==='iframe'));assert(!fs.readFileSync('observatory/index.html','utf8').includes('data-tab="india"'));const series=fixture.series.find(s=>s.id==='rapid_mht_pw');
+ context.checkSeries=series;
+ context.observed=[];
+ vm.runInContext('plot=(...args)=>observed.push(args)',context);
+ const panel=vm.runInContext('chart(checkSeries)',context);
+ const children=walk(panel),toggle=children.find(e=>e.tag==='input'),sel=children.find(e=>e.tag==='select');
+ assert.equal(toggle.checked,false);
+ assert.equal(context.observed.at(-1)[6].length,0);
+ toggle.checked=true;toggle.onchange();
+ assert.deepEqual(context.observed.at(-1)[6],series.annual_mean);
+ sel.value='365';sel.onchange();
+ assert.deepEqual(context.observed.at(-1)[6],series.annual_mean);
+ assert(context.observed.at(-1)[1].length<series.points.length);
+ toggle.checked=false;toggle.onchange();
+ assert.equal(context.observed.at(-1)[6].length,0);
+ const second=vm.runInContext('chart(checkSeries)',context);
+ assert.equal(walk(second).find(e=>e.tag==='input').checked,false);
+ const noMean=vm.runInContext('chart({...checkSeries,annual_mean:[]})',context);
+ assert(!walk(noMean).some(e=>e.tag==='input'));
+ console.log('All tabs render; annual overlay defaults off, toggles on/off, survives range changes, and is absent without annual data.')},10);

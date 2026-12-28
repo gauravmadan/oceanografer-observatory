@@ -1,0 +1,10 @@
+{
+  "enabled": ["pulse", "climate", "ice-extent", "sst", "sst-maps", "ice-maps"],
+  "approved_providers": [],
+  "public_studies": [],
+  "sst_days": 14,
+  "era5_daily_climatology": null,
+  "marine_mld_dataset": "cmems_mod_glo_phy_anfc_0.083deg_P1D-m",
+  "marine_section_datasets": null,
+  "website_root": null
+}

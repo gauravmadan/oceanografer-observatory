@@ -1,0 +1,4 @@
+# Install in the existing observatory venv, not system Python.
+cfgrib>=0.9.15
+eccodes>=2.39
+gsw>=3.6.19

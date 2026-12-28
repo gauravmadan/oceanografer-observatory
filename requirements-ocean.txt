@@ -1,0 +1,4 @@
+-r requirements-maps.txt
+argopy>=1.1
+gsw
+copernicusmarine>=2.0

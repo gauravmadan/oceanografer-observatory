@@ -1,0 +1,23 @@
+# Runtime-only data / credentials must never be committed.
+private/
+config.json
+.cloud-*.json
+observatory/data/
+observatory/maps/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*
+.cdsapirc
+.copernicusmarine/
+*.pem
+*.key
+*.nc
+*.nc4
+*.grib*
+*.sqlite*
+*.zip
+logs/

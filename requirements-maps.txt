@@ -1,0 +1,6 @@
+-r requirements.txt
+xarray>=2024.6
+netCDF4>=1.7
+cftime
+cartopy>=0.23
+cdsapi>=0.7.7

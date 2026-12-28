@@ -1,0 +1,3 @@
+-r requirements-ocean.txt
+-r requirements-operational.txt
+boto3>=1.40,<2
