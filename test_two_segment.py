@@ -93,4 +93,6 @@ class TwoSegment(unittest.TestCase):
         entry=map_entry(name,MAPS[name],{'noaa','era5'},Path(TEST.name)/'public',root)
         self.assertEqual(entry['segments'],['operational'])
         self.assertEqual(entry['caption'],'fixture')
+from test_argo_gdac import ArgoCacheTests, ArgoScientificTests
 if __name__=='__main__':unittest.main()
+

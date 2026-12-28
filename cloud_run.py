@@ -75,7 +75,7 @@ def main():
     for job in jobs:
         left=int(deadline-time.monotonic())
         if left<60:skipped.append(job);continue
-        limit=min(left,50*60 if job in ('gfs-departure','operational-departure','era5-maps','ocean-history','argo') else 30*60)
+        limit=min(left,15*60 if job=='argo' else 50*60 if job in ('gfs-departure','operational-departure','era5-maps','ocean-history') else 30*60)
         rc=run(job,[sys.executable,'update.py','--only',job,'--no-publish'],limit)
         if rc:
             fail.append(job)
@@ -91,3 +91,4 @@ def main():
     print('Failed jobs:',', '.join(fail) or 'none','; deferred:',', '.join(skipped) or 'none')
     # Failed independent sources are surfaced after persisting/publishing the validated subset.
 if __name__=='__main__':main()
+

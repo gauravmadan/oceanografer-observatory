@@ -2,7 +2,7 @@
 import argparse, datetime as dt
 import numpy as np
 import pandas as pd
-from common import today, status
+from common import DATA, today, status
 from ingest import observations
 from plotting import setup,publish
 from figure_style import standard_map,GOLD,BLUE,MISSING
@@ -61,6 +61,15 @@ def mld_pressure(p,density):
             return prevp+(q-prevp)*((ref+.03)-prevd)/(d-prevd)
         prevp,prevd=q,d
     return np.nan
+def point_frame(ds):
+    if 'N_POINTS' not in ds.dims: raise ValueError('Expected Argo point data')
+    frame=pd.DataFrame({k:ds[k].values for k in ['PLATFORM_NUMBER','CYCLE_NUMBER','TIME','LATITUDE','LONGITUDE']})
+    frame.columns=['float','cycle','time','lat','lon']
+    frame['direction']=chars(ds['DIRECTION'].values) if 'DIRECTION' in ds else ''
+    for k,var in [('p','PRES'),('t','TEMP'),('s','PSAL')]: frame[k]=accepted(ds,var)
+    for k in ['POSITION_QC','TIME_QC']:
+        if k in ds: frame=frame.loc[qc_good(ds[k].values)[frame.index]]
+    return frame
 def run(end,days):
     import argopy,gsw
     start=end-dt.timedelta(days=days-1)
@@ -69,59 +78,32 @@ def run(end,days):
         str(end + dt.timedelta(days=1))
     ]
 
-    failures = []
+    cached = []
+    cache = DATA / 'argo-gdac'
+    try:
+        print('Argo: trying ERDDAP', flush=True)
+        ds = argopy.DataFetcher(src='erddap', mode='expert', api_timeout=45).region(region).to_xarray()
+        if not ds.sizes.get('N_POINTS', 0):
+            raise ValueError('No Argo point data returned')
+        frame = point_frame(ds)
+        source = 'Argo GDAC via ERDDAP'
+    except Exception as exc:
+        print(f'ERDDAP: {type(exc).__name__}: {exc}', flush=True)
+        from argo_gdac import cached_window, decode_profile
+        name, cached = cached_window(region, cache)
+        frames = []
+        for path in cached:
+            try:
+                frames.append(point_frame(decode_profile(path)))
+            except Exception:
+                # A malformed profile must not be silently omitted or reused next time.
+                path.unlink(missing_ok=True)
+                raise
+        if not frames:
+            raise ValueError('No individual GDAC profile data')
+        frame = pd.concat(frames, ignore_index=True)
+        source = 'Argo GDAC direct via ' + name
 
-    for backend in ('erddap', 'gdac'):
-        try:
-            print(f'Argo: trying {backend}', flush=True)
-
-            kwargs = {
-                'src': backend,
-                'mode': 'expert'
-            }
-
-            if backend == 'gdac':
-                kwargs['gdac'] = 'https://data-argo.ifremer.fr'
-                kwargs['cache'] = True
-
-            fetcher = argopy.DataFetcher(
-                **kwargs
-            ).region(region)
-
-            if backend == 'gdac':
-                ds = fetcher.to_xarray(errors='raise')
-            else:
-                ds = fetcher.to_xarray()
-
-            if not ds.sizes.get('N_POINTS', 0):
-                raise ValueError('No Argo point data returned')
-
-        except Exception as exc:
-            failures.append(
-                f'{backend}: {type(exc).__name__}: {exc}'
-            )
-            print(failures[-1], flush=True)
-        else:
-            break
-
-    else:
-        raise RuntimeError(
-            'Both Argo sources failed: ' + '; '.join(failures)
-        )
-
-    source = (
-        'Argo GDAC via ERDDAP'
-        if backend == 'erddap'
-        else 'Argo GDAC direct via Ifremer'
-    )
-
-    if 'N_POINTS' not in ds.dims: raise ValueError('Expected Argo point data')
-    frame=pd.DataFrame({k:ds[k].values for k in ['PLATFORM_NUMBER','CYCLE_NUMBER','TIME','LATITUDE','LONGITUDE']})
-    frame.columns=['float','cycle','time','lat','lon']
-    frame['direction']=chars(ds['DIRECTION'].values) if 'DIRECTION' in ds else ''
-    for k,var in [('p','PRES'),('t','TEMP'),('s','PSAL')]: frame[k]=accepted(ds,var)
-    for k in ['POSITION_QC','TIME_QC']:
-        if k in ds: frame=frame.loc[qc_good(ds[k].values)[frame.index]]
     frame['time']=pd.to_datetime(frame.time,utc=True,errors='coerce')
     frame['lon']=frame.lon.where(frame.lon.between(-180,360))
     frame['lon']=((frame.lon+180)%360)-180
@@ -183,6 +165,9 @@ def run(end,days):
         rows.append(('argo_spna_'+k+'_n',end,len(values),'number of contributing profiles',source))
     rows.append(('argo_spna_latest_profile_age_days',end,(end-prof.time.max().date()).days,'age relative to window end',source))
     observations(rows)
+    if cached:
+        from argo_gdac import prune_profiles
+        prune_profiles(cache, cached)
     return desc
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--end',type=dt.date.fromisoformat,default=today()); p.add_argument('--days',type=int,default=30); a=p.parse_args()
@@ -191,3 +176,4 @@ def main():
     except Exception as e: status('argo',False,str(e)); raise
     else: status('argo',True,message); print(message)
 if __name__=='__main__': main()
+
