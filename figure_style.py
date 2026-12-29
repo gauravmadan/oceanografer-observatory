@@ -62,11 +62,14 @@ def wordmark(fig,x=.96,y=.025):
     """Website wordmark: mono capitals, tracked, amber full stop on dark ground."""
     from matplotlib.offsetbox import TextArea, HPacker, AnchoredOffsetbox
     from matplotlib import font_manager
-    family='IBM Plex Mono' if any(f.name=='IBM Plex Mono' for f in font_manager.fontManager.ttflist) else 'DejaVu Sans Mono'
+    from pathlib import Path
+    font=Path(__file__).resolve().parent/'fonts'/'IBMPlexMono-Medium.ttf'
+    if not font.is_file():raise FileNotFoundError('Missing bundled website wordmark font')
+    prop=font_manager.FontProperties(fname=font, size=11)
     size=11
-    chars=[TextArea(c,textprops=dict(fontfamily=family,fontsize=size,fontweight='medium',
+    chars=[TextArea(c,textprops=dict(fontproperties=prop,
                      color='#D08A3C' if c=='.' else '#DCEBEC')) for c in 'OCEANOGRAFER.']
-    mark=HPacker(children=chars,align='baseline',pad=0,sep=1.3)
+    mark=HPacker(children=chars,align='baseline',pad=0,sep=size*.22)
     box=AnchoredOffsetbox(loc='lower right',child=mark,frameon=False,pad=0,borderpad=0,
                          bbox_to_anchor=(x,y),bbox_transform=fig.transFigure)
     fig.add_artist(box)

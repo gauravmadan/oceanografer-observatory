@@ -236,7 +236,7 @@ are preserved in one SQLite transaction with an idempotent migration marker.
 The cached SST maps are regenerated using the original dated SST grids.
 Any failed migration or snapshot reference check stops checkpoint and site
 writes. Figures show native time series without annual-mean overlays; the
-interactive checkbox is still optional and off by default.
+interactive checkbox is still optional and off by default. The static figures use the website’s IBM Plex Mono wordmark font (bundled under its SIL Open Font License) and its amber punctuation.
 
 **Read-only validation on the staging branch** (restore checkpoint and run
 migration in the temporary GitHub runner, without saving or publishing):
