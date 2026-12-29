@@ -4,6 +4,7 @@ import numpy as np
 from common import ROOT,MAPS as PRIVATE_MAPS,STATE,conn,atomic,now
 from catalog import SERIES,MAPS
 from figure_style import STYLE
+from reference_period import STANDARD, NATIVE, PERIOD
 from scientific_figures import create_figures, clean
 from annual_mean import public_points, METHOD
 from settings import config,PROVIDERS as VALID
@@ -60,7 +61,7 @@ def dbseries(approved):
             if not pts:continue
             check=c.execute('SELECT attempted_at,last_success_at,ok FROM update_status WHERE feed=?',(feed_for(key),)).fetchone()
             # Public only timestamps and coarse status, never exception text, paths or credentials.
-            out.append(dict(id=key,title=title,unit=unit,section=section,source=source,source_url=url,definition=definition,points=pts,segments=series_segments(key),period_kind=period_kind(key),annual_mean=public_points(clean(pts),key),quality=quality(rows[-1][2]),retrieved=max(r[3] for r in rows),
+            out.append(dict(id=key,title=title,unit=unit,section=section,source=source,source_url=url,definition=definition,reference_period=PERIOD if key in STANDARD or key=='gfs_global_departure_c' else NATIVE.get(key),points=pts,segments=series_segments(key),period_kind=period_kind(key),annual_mean=public_points(clean(pts),key),quality=quality(rows[-1][2]),retrieved=max(r[3] for r in rows),
                             first_observation=pts[0][0],latest_observation=pts[-1][0],
                             last_attempt=check[0] if check else None,last_success=check[1] if check else None,
                             update_state=('ok' if check[2] else 'check_failed') if check else 'not_recorded',
@@ -78,6 +79,7 @@ def map_entry(name,spec,approved,site=SITE,private=PRIVATE_MAPS):
     try:raw=json.loads(meta.read_text())
     except (OSError,ValueError):return None
     if raw.get('style')!=STYLE:return None
+    if name.startswith('sst-') and raw.get('reference_period')!=PERIOD:return None
     if version=='v4' and raw.get('sha256')!=digest:return None
     if version=='v3' and raw.get('sha256',{}).get(name)!=digest:return None
     observed=raw.get('date') or raw.get('observation_date')
@@ -88,10 +90,12 @@ def map_entry(name,spec,approved,site=SITE,private=PRIVATE_MAPS):
     if name.startswith('ice-'):
         caption='Polar stereographic; grey land; concentration 0–100%; gold 15% contour where present.'
         if raw.get('ice_blue_background'):caption+=' Blue includes open water and unobserved ocean; missing cells are not assigned zero.'
-    elif name.startswith('air-'):caption=str(raw.get('subtitle',''))
+    elif name.startswith(('air-','sst-')):caption=str(raw.get('subtitle','')) or ('Daily OISST SST minus NOAA PSL 1991–2020 calendar-day climatology' if name.startswith('sst-') else '')
+    elif name.startswith('sla-'):caption='Native DUACS 1993–2012 sea level reference; not a 1991–2020 climate anomaly.'
+    elif name=='geostrophic-eke.png':caption='Native DUACS velocity anomalies; kinetic energy, not a climate anomaly.'
     elif name.startswith('rapid-stream-'):caption=f'Native monthly streamfunction (Sv), record-mean profile at right; release {raw.get("release","")}; DOI {raw.get("doi","")}. Grey indicates missing values.'
     elif name.startswith(('gfs-','op-','ostia-')):caption=str(raw.get('caption',''))
-    return dict(segments=map_segments(name,section),file='maps/'+dest.name,title=title,section=section,source=source,observation_date=observed,kind='polar' if name.startswith('ice-') else 'map',caption=caption)
+    return dict(segments=map_segments(name,section),file='maps/'+dest.name,title=title,section=section,source=source,observation_date=observed,kind='polar' if name.startswith('ice-') else 'map',caption=caption,reference_period=PERIOD if name.startswith(('air-','sst-','gfs-departure-')) else '1993-2012' if name.startswith('sla-') else '1993-2020' if name.startswith('op-') and '-departure' in name else None)
 def is_longrun(s):return 'longrunmip' in ''.join(ch for ch in s.lower() if ch.isalnum())
 def public_studies(ids):
     out=[]
@@ -125,6 +129,8 @@ def build(approved,ids,site=SITE):
     STATE.mkdir(parents=True,exist_ok=True)
     with (STATE/'publish.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        from migrate_reference import check
+        check()
         series=dbseries(approved)
         research=public_studies(ids)
         maps=[m for name,spec in MAPS.items() if (m:=map_entry(name,spec,approved,site))]

@@ -9,10 +9,9 @@ def main():
         with xr.open_dataset(a.file) as d:
             if d.time.size!=1: raise ValueError('Expected one OISST date')
             day=dt.date.fromisoformat(str(d.time.values.ravel()[0])[:10])
-            z=d.anom.squeeze(drop=True).load()
-            units=str(z.attrs.get('units','')).lower().replace(' ','').replace('_','')
-            if units not in ('degreecelsius','degreescelsius','degreec','degreesc','degc','celsius','c','°c'): raise ValueError('Unexpected SST units')
-        map_field(z.where(abs(z)<30),'sst-spilhaus.png','Sea surface temperature anomaly | ocean perspective',f'NOAA OISST v2.1 • data {day} • 1971–2000 reference • cached analysis (may be preliminary)',np.linspace(-4,4,33),'RdBu_r','°C','spilhaus')
+        from spatial import map_sst
+        z=map_sst(a.file,day)
+        map_field(z.where(abs(z)<30),'sst-spilhaus.png','Sea surface temperature anomaly | ocean perspective',f'NOAA OISST v2.1 • data {day} • 1991–2020 reference • cached analysis (may be preliminary)',np.linspace(-4,4,33),'RdBu_r','°C','spilhaus',reference_period='1991-2020')
     except Exception as e: status('spilhaus_sst',False,str(e)); raise
     else: status('spilhaus_sst',True,str(day))
 if __name__=='__main__': main()

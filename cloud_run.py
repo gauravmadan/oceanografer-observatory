@@ -36,6 +36,8 @@ def run(label,argv,timeout):
             rc=124
         out.seek(max(0,out.seek(0,os.SEEK_END)-180_000));raw=out.read().decode(errors='replace')
     diagnostic(label,raw+('\nCloud job timed out' if timed_out else ''))
+    if rc and label in ('Standardize 1991–2020 reference','Rebuild reference-dependent maps'):
+        print(redact(raw[-6000:]),flush=True)
     print(f'{label}: '+('OK' if rc==0 else f'FAILED (exit {rc})')+f' ({time.monotonic()-started:.0f}s)',flush=True)
     return rc
 def choose(cfg,mode,day=None):
@@ -58,15 +60,21 @@ def validate(website):
     site=ROOT/'observatory';snap=json.loads((site/'data/snapshot.json').read_text())
     if snap.get('schema')!=1 or not snap.get('generated') or not snap.get('series'):raise ValueError('Fresh snapshot invalid')
     protect_series(old,snap)
+    from reference_period import STANDARD,PERIOD
+    for item in snap['series']:
+        if item['id'] in STANDARD and item.get('reference_period')!=PERIOD:raise ValueError('Invalid climate reference: '+item['id'])
     if not any(x['id'].startswith('rapid_amoc_') for x in snap['series']):raise ValueError('Missing RAPID transport record')
     retain_maps(old,snap,oldsite,site,set(cfg['approved_providers']))
     for item in snap.get('maps',[])+snap.get('figures',[]):
+        if item['file'].startswith('maps/sst-') and item.get('reference_period')!=PERIOD:raise ValueError('Legacy SST map would be republished: '+item['file'])
         name=item['file']
         match=re.fullmatch(r'maps/[A-Za-z0-9_-]+-([a-f0-9]{12})\.png',name)
         if not match:raise ValueError('Invalid map path')
         path=site/name
         if not path.is_file() or path.is_symlink():raise ValueError('Missing figure')
         if hashlib.sha256(path.read_bytes()).hexdigest()[:12]!=match[1]:raise ValueError('Figure checksum mismatch')
+    from common import atomic
+    atomic(site/'data/snapshot.json',json.dumps(snap,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode())
     print(f'Coverage guard passed: {len(snap["series"])} series, {len(snap.get("maps",[]))} maps, {len(snap.get("figures",[]))} figures',flush=True)
     return len(snap['series'])
 def main():
@@ -74,6 +82,9 @@ def main():
     cfg=config(ROOT/'config.json');fail=[];skipped=[]
     if a.mode!='validate':
         (STATE/'cloud-diagnostics.txt').unlink(missing_ok=True)
+    # Critical one-time migration. A failure here prevents any checkpoint or site write.
+    if run('Standardize 1991–2020 reference',[sys.executable,'migrate_reference.py'],50*60):raise RuntimeError('Reference migration failed; existing checkpoint/site retained')
+    if run('Rebuild reference-dependent maps',[sys.executable,'reference_maps.py'],25*60):raise RuntimeError('Reference map migration failed; existing checkpoint/site retained')
     jobs=choose(cfg,a.mode);deadline=time.monotonic()+3.5*3600
     for job in jobs:
         left=int(deadline-time.monotonic())

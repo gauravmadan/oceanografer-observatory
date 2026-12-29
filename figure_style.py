@@ -57,3 +57,20 @@ def polar_extent(ax,hemisphere,edge=45):
     ax.set_xlim(-radius,radius);ax.set_ylim(-radius,radius)
     phi=np.linspace(0,2*np.pi,361)
     ax.set_boundary(Path(np.c_[.5+.5*np.cos(phi),.5+.5*np.sin(phi)],closed=True),transform=ax.transAxes)
+
+def wordmark(fig,x=.96,y=.025):
+    """Website wordmark: mono capitals, tracked, amber full stop on dark ground."""
+    from matplotlib.offsetbox import TextArea, HPacker, AnchoredOffsetbox
+    from matplotlib import font_manager
+    from pathlib import Path
+    font=Path(__file__).resolve().parent/'fonts'/'IBMPlexMono-Medium.ttf'
+    if not font.is_file():raise FileNotFoundError('Missing bundled website wordmark font')
+    prop=font_manager.FontProperties(fname=font, size=11)
+    size=11
+    chars=[TextArea(c,textprops=dict(fontproperties=prop,
+                     color='#D08A3C' if c=='.' else '#DCEBEC')) for c in 'OCEANOGRAFER.']
+    mark=HPacker(children=chars,align='baseline',pad=0,sep=size*.22)
+    box=AnchoredOffsetbox(loc='lower right',child=mark,frameon=False,pad=0,borderpad=0,
+                         bbox_to_anchor=(x,y),bbox_transform=fig.transFigure)
+    fig.add_artist(box)
+    return box

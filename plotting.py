@@ -3,7 +3,7 @@ import numpy as np
 import pathlib, tempfile, json, hashlib, re
 from figure_style import STYLE,BG,FG,MUTED,MISSING,setup,thermal,standard_map
 from common import MAPS, atomic
-def publish(fig,name):
+def publish(fig,name,reference_period=None):
     import matplotlib.pyplot as plt
     MAPS.mkdir(parents=True,exist_ok=True)
     try:
@@ -13,9 +13,9 @@ def publish(fig,name):
             atomic(MAPS/name,b)
             labels=' '.join(t.get_text() for t in fig.texts)
             dates=re.findall(r'\b\d{4}-\d{2}-\d{2}\b',labels)
-            atomic(MAPS/(name+'.json'),json.dumps({'style':STYLE,'sha256':hashlib.sha256(b).hexdigest(),'observation_date':max(dates) if dates else None}).encode())
+            atomic(MAPS/(name+'.json'),json.dumps({'style':STYLE,'sha256':hashlib.sha256(b).hexdigest(),'observation_date':max(dates) if dates else None,'reference_period':reference_period}).encode())
     finally: plt.close(fig)
-def map_field(da,name,title,subtitle,levels,cmap,unit,projection='robinson',extent=None):
+def map_field(da,name,title,subtitle,levels,cmap,unit,projection='robinson',extent=None,reference_period=None):
     import cartopy.crs as ccrs
     import cartopy.feature as cfeature
     from cartopy.util import add_cyclic_point
@@ -45,7 +45,7 @@ def map_field(da,name,title,subtitle,levels,cmap,unit,projection='robinson',exte
     cax=f.add_axes([.20,.115,.60,.022])
     cb=f.colorbar(p,cax=cax,orientation='horizontal');cb.set_label(unit)
     f.text(.055,.025,'Grey land · charcoal = unavailable data',color=MUTED,fontsize=9)
-    publish(f,name)
+    publish(f,name,reference_period)
 def mean_box(da,west=-60,east=-10,south=45,north=65):
     lat=next(k for k in ('latitude','lat') if k in da.dims)
     lon=next(k for k in ('longitude','lon') if k in da.dims)
