@@ -247,3 +247,5 @@ migration in the temporary GitHub runner, without saving or publishing):
 Once successful and merged, run `--ref main -f mode=publish-only` to commit the
 migrated checkpoint and publish. Subsequent scheduled runs reuse it. No changes
 to the R2 or website credentials or schedule are required.
+
+Seasonal publication plots show each historical year as an individual daily trajectory, coloured by decade, with the latest available year highlighted in coral. Incomplete decades show their actual year span and count. Missing observations remain gaps. No historical averaging, range shading or annual-mean overlay is drawn.

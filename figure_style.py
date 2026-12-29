@@ -14,7 +14,7 @@ RED='#ff7569'
 GOLD='#ffd166'
 TEAL='#52c7b7'
 PURPLE='#a98be3'
-DECADES={1940:'#9871b7',1950:'#9c85b8',1960:'#7778bc',1970:'#7194c5',1980:'#72b8dc',1990:'#56b9ac',2000:'#91bf78',2010:'#c3c8cb',2020:'#f1b16d'}
+DECADES={1940:'#B7A1DF',1950:'#847DE6',1960:'#5C99E8',1970:'#55C4E3',1980:'#42C8AE',1990:'#8BD178',2000:'#C4DA66',2010:'#FFD166',2020:'#F4A35D'}
 def setup():
     import matplotlib
     matplotlib.use('Agg')

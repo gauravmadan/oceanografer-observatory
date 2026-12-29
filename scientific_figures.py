@@ -102,34 +102,47 @@ def seasonal(meta,s,site):
     m=matrix(s);years=sorted(m.columns)
     if not years or len(s)<60:return None
     latest=years[-1];x=np.arange(365)
-    f,ax=canvas(meta['title'],f'Seasonal evolution · latest available year {latest}',meta['unit'])
+    f,ax=canvas(meta['title'],f'Individual daily curves by decade · latest available year {latest}',meta['unit'])
     first,last=SEASONAL[meta['id']]
-    historical=m.loc[:,m.columns<latest]
-    if len(historical.columns):
-        lo,hi=historical.min(axis=1),historical.max(axis=1)
-        valid=historical.count(axis=1)>=2
-        ax.fill_between(x,lo.to_numpy(float),hi.to_numpy(float),where=valid.to_numpy(),color='#727a80',alpha=.62,
-                        label=f'Historical range · {years[0]}–{historical.columns[-1]}')
+    # Every earlier year is a separate native daily trajectory. Colours are
+    # assigned by calendar decade, never by the values or number of years.
+    historical=[y for y in years if y<latest]
+    for decade in sorted({(int(y)//10)*10 for y in historical}):
+        group=[y for y in historical if decade<=y<decade+10]
+        if group==list(range(decade,decade+10)):
+            label=f'{decade}s'
+        elif len(group)==1:label=str(group[0])
+        else:label=f'{group[0]}–{group[-1]} ({len(group)} yr)'
+        color=DECADES.get(decade,plt.cm.viridis((decade%100)/100))
+        for i,y in enumerate(group):
+            recent=y==latest-1
+            # Slightly emphasize the previous year without breaking the decade
+            # colour convention. NaNs separate gaps; no averaging or infilling.
+            line,=ax.plot(x,m[y],color=color,lw=1.25 if recent else .62,
+                         alpha=.88 if recent else .52,label=label if i==0 else '_nolegend_',
+                         marker='.' if m[y].notna().sum()<2 else None,zorder=4 if recent else 3)
+            line.set_gid(f'year-{y}')
     if meta['id'] in STANDARD:
         ax.axhline(0,color=MUTED,lw=.9,ls='--',label='1991–2020 reference',zorder=2)
     else:
         ref=reference(m,range(first,last+1),27)
         if ref.notna().sum()>200:ax.plot(x,ref,color='#8cb9bd',lw=1.5,ls='--',label=f'{first}–{last} mean',zorder=3)
-    if latest-1 in m:ax.plot(x,m[latest-1],color=FG,lw=1.5,label=str(latest-1),zorder=4)
-    ax.plot(x,m[latest],color=RED,lw=2.8,label=str(latest),zorder=5)
+    current,=ax.plot(x,m[latest],color=RED,lw=2.8,label=str(latest),zorder=5)
+    current.set_gid(f'year-{latest}')
     latest_values=m[latest].dropna()
     if not latest_values.empty:
         i=DAYS.get_loc(latest_values.index[-1]);ax.scatter([i],[latest_values.iloc[-1]],color=RED,s=25,zorder=6)
     ax.set_xlim(0,364)
     month=pd.date_range('2001-01-01','2001-12-01',freq='MS')
     ax.set_xticks(month.day_of_year-1,month.strftime('%b'))
-    ax.legend(loc='upper center',bbox_to_anchor=(.5,-.085),ncol=2,fontsize=9,handlelength=2)
+    legend=ax.legend(loc='upper center',bbox_to_anchor=(.5,-.085),ncol=min(6,len(ax.get_legend_handles_labels()[0])),fontsize=9,handlelength=2.4,columnspacing=1.6)
+    for handle in legend.get_lines():handle.set_alpha(1);handle.set_linewidth(2)
     f.subplots_adjust(bottom=.29)
     end=s.index[-1].date().isoformat()
     refnote=' | Reference: 1991–2020' if meta['id'] in STANDARD or len(ref.dropna())>200 else ''
     note(f,meta['source'],f'Latest observation: {end}{refnote} | Feb 29 omitted; no gap filling',meta.get('source_url'))
     meta=dict(meta,title=meta['title']+' · seasonal cycle')
-    return write(f,site,meta['id']+'-seasonal',meta,'Grey envelope: observed daily extrema across available earlier years (at least two samples per calendar day); white: preceding year if available; coral: most recent available year. Missing dates are not filled.',end,'seasonal')
+    return write(f,site,meta['id']+'-seasonal',meta,'Each earlier year is an individual daily line, coloured by its calendar decade. Partial decades are labelled by the actual year span and count. The preceding year is slightly emphasised in its decade colour; coral: most recent available year. Missing dates are not filled. No historical averaging or range shading.',end,'seasonal')
 
 def research_plot(study,site):
     if not study['experiments']:return None

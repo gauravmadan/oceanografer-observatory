@@ -60,8 +60,33 @@ class ReferenceTests(unittest.TestCase):
             self.assertFalse(any('annual mean' in line.get_label().lower() for line in f.axes[0].lines))
             sf.plt.close(f)
             f=sf.seasonal(meta,s,Path('.'))
-            self.assertTrue(any('Historical range' in x.get_label() for x in f.axes[0].collections))
+            from matplotlib.collections import PolyCollection
+            self.assertFalse(any(isinstance(x,PolyCollection) for x in f.axes[0].collections))
+            self.assertTrue(any(l.get_label()=='2000–2002 (3 yr)' for l in f.axes[0].lines))
             self.assertTrue(any(l.get_label()=='2003' for l in f.axes[0].lines))
+            sf.plt.close(f)
+    def test_decade_lines_are_individual_years_and_keep_gaps(self):
+        meta={'id':'era5_pulse_global_anomaly_c','title':'Daily anomaly','definition':'Fixture','unit':'°C','section':'climate','source':'Fixture'}
+        dates=pd.date_range('1990-01-01','2013-06-01',freq='D')
+        s=pd.Series(dates.year.astype(float)-1990,index=dates)
+        s=s.drop(pd.to_datetime(['1990-01-01','1991-01-01','1992-01-01']))
+        with patch.object(sf,'write',side_effect=lambda f,*args:f):
+            f=sf.seasonal(meta,s,Path('.'))
+            lines={l.get_gid():l for l in f.axes[0].lines if l.get_gid()}
+            self.assertEqual(set(lines),{f'year-{y}' for y in range(1990,2014)})
+            self.assertEqual(lines['year-1990'].get_color(),sf.DECADES[1990])
+            self.assertEqual(lines['year-1999'].get_color(),sf.DECADES[1990])
+            self.assertEqual(lines['year-2000'].get_color(),sf.DECADES[2000])
+            self.assertEqual(lines['year-2012'].get_color(),sf.DECADES[2010])
+            self.assertEqual(lines['year-2013'].get_color(),sf.RED)
+            self.assertTrue(np.isnan(lines['year-1990'].get_ydata()[0]))
+            self.assertAlmostEqual(lines['year-1990'].get_ydata()[1],0.)
+            self.assertAlmostEqual(lines['year-1999'].get_ydata()[1],9.)
+            self.assertTrue(np.isnan(lines['year-2013'].get_ydata()[-1]))
+            labels=[t.get_text() for t in f.axes[0].get_legend().texts]
+            self.assertEqual(labels.count('1990s'),1)
+            self.assertEqual(labels.count('2000s'),1)
+            self.assertIn('2010–2012 (3 yr)',labels)
             sf.plt.close(f)
 
 if __name__=='__main__':unittest.main()
