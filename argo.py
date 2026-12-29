@@ -92,13 +92,16 @@ def run(end,days):
         from argo_gdac import cached_window, decode_profile
         name, cached = cached_window(region, cache)
         frames = []
-        for path in cached:
+        for i,path in enumerate(cached,1):
             try:
                 frames.append(point_frame(decode_profile(path)))
-            except Exception:
-                # A malformed profile must not be silently omitted or reused next time.
-                path.unlink(missing_ok=True)
-                raise
+            except Exception as exc:
+                # A software/metadata decoding exception does not establish file
+                # corruption. Preserve the verified download for a future repair.
+                # Fail the whole window rather than omit the problematic profile.
+                raise RuntimeError(f'Decode failed for cached GDAC profile {path.name}; raw file retained') from exc
+            if i%100==0 or i==len(cached):
+                print(f'GDAC decoded {i}/{len(cached)} profile files',flush=True)
         if not frames:
             raise ValueError('No individual GDAC profile data')
         frame = pd.concat(frames, ignore_index=True)

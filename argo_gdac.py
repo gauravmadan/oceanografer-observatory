@@ -373,15 +373,50 @@ def prune_profiles(cache, paths):
             p.unlink()
 
 
+# Explicit core measurements and profile metadata used by argo.point_frame.
+# PARAMETER_DATA_MODE and STATION_PARAMETERS retain parameter-specific modes
+# when present. Do not decode elapsed-time, engineering or history variables.
+CORE_PARAMETERS = ("PRES", "TEMP", "PSAL")
+REQUIRED_CORE = {
+    "PLATFORM_NUMBER", "CYCLE_NUMBER", "JULD", "LATITUDE", "LONGITUDE",
+    "DATA_MODE", *(p for p in CORE_PARAMETERS), *(p+"_QC" for p in CORE_PARAMETERS),
+}
+OPTIONAL_CORE = {
+    "DIRECTION", "POSITION_QC", "JULD_QC", "PARAMETER_DATA_MODE", "STATION_PARAMETERS",
+    *(p+suffix for p in CORE_PARAMETERS for suffix in
+      ("_ADJUSTED", "_ADJUSTED_QC", "_DATA_MODE")),
+}
+
+
 def decode_profile(path):
-    """Use Argopy's own Argo file decoder/profile-to-point conversion; no QC is merged."""
-    import argopy  # registers the xarray engine and accessor
+    """Decode only the core-Argo fields, preserving CF dates, masks and modes.
+
+    Argopy's file backend eagerly enables CF timedelta decoding for unrelated
+    variables. Real profiles can contain extreme elapsed-time values outside
+    pandas' nanosecond range. Select core fields before any CF decoding instead.
+    Continue to use Argopy's type casting and profile-to-point conversion.
+    """
+    import argopy  # registers the xarray accessor
     import xarray as xr
     import numpy as np
-    with xr.open_dataset(path, engine="argo") as raw:
-        rename = {k: v for k, v in {"JULD": "TIME", "JULD_QC": "TIME_QC",
-                                  "JULD_LOCATION": "TIME_LOCATION"}.items() if k in raw}
-        ds = raw.rename(rename)
+    with xr.open_dataset(path, engine="netcdf4", decode_cf=False) as raw:
+        missing = REQUIRED_CORE - set(raw.variables)
+        if missing:
+            raise ValueError("Core Argo fields missing: " + ", ".join(sorted(missing)))
+        if "PARAMETER_DATA_MODE" in raw and "STATION_PARAMETERS" not in raw:
+            raise ValueError("Parameter-specific modes have no station parameter names")
+        keep = (REQUIRED_CORE | OPTIONAL_CORE) & set(raw.variables)
+        selected = raw[sorted(keep)]
+        # Also remove incidental coordinate variables, if attached by xarray.
+        selected = selected.drop_vars(sorted(set(selected.variables) - keep))
+        # Match the normal Argopy backend's CF date coder and mask/scale behavior,
+        # but never interpret standalone durations as timedeltas.
+        ds = xr.decode_cf(selected, decode_times=xr.coders.CFDatetimeCoder(use_cftime=False),
+                          mask_and_scale=True, concat_characters=True,
+                          decode_timedelta=False, decode_coords=False)
+        # Match the original backend: cast standard Argo types before stacking.
+        ds = ds.argo.cast_types()
+        ds = ds.rename({k: v for k, v in {"JULD": "TIME", "JULD_QC": "TIME_QC"}.items() if k in ds})
         # Match Argopy GDAC preprocessing's nominal 0.1 dbar pressure resolution.
         for name in ("PRES", "PRES_ADJUSTED"):
             if name in ds:

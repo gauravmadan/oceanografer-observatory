@@ -167,7 +167,8 @@ class ArgoCacheTests(unittest.TestCase):
 
 class ArgoScientificTests(unittest.TestCase):
     def test_core_profile_decode_and_adjusted_qc(self):
-        # No real provider requests. Exercise the same Argo engine used on the runner.
+        # No provider requests. Reproduce the real CF timedelta overflow in an
+        # ancillary field, alongside valid core Argo measurements.
         import importlib.util
         if importlib.util.find_spec("xarray") is None or importlib.util.find_spec("argopy") is None:
             self.skipTest("Requires the scientific runner environment")
@@ -185,6 +186,9 @@ class ArgoScientificTests(unittest.TestCase):
             "JULD_LOCATION": ("N_PROF", np.array(["2026-12-27T10:00"], dtype="datetime64[ns]")),
             "LATITUDE": ("N_PROF", [55.0]), "LONGITUDE": ("N_PROF", [-35.0]),
             "POSITION_QC": ("N_PROF", np.array([b"1"])),
+            # This standalone seconds-valued variable would overflow ns in the
+            # former decoder, which enabled timedelta decoding for all variables.
+            "MTIME": (dims, np.array([[-83972864362.5, 0., 1.]]), {"units":"seconds"}),
         }
         for name, raw, adj in (("PRES", [10, 20, 30], [10, 20, 30]),
                                ("TEMP", [8, 9, 10], [7, 8, 9]),
@@ -195,13 +199,77 @@ class ArgoScientificTests(unittest.TestCase):
             fields[name+"_ADJUSTED_QC"] = (dims, np.array([[b"1", b"4", b"2"]]))
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"fixture.nc"
-            xr.Dataset(fields, attrs={"Conventions":"Argo-3.1"}).to_netcdf(path)
+            # Write a realistic numeric days-since-1950 JULD coordinate,
+            # NetCDF fill values, and fixed-length character strings.
+            fixture = xr.Dataset(fields, attrs={"Conventions":"Argo-3.1"})
+            fixture.to_netcdf(path, engine="netcdf4", encoding={
+                "JULD":{"units":"days since 1950-01-01 00:00:00", "dtype":"float64"},
+            })
             data = gdac.decode_profile(path)
+            self.assertNotIn("MTIME", data)
+            self.assertNotIn("JULD_LOCATION", data)
             f = argo.point_frame(data)
             self.assertEqual(len(f), 3)
+            self.assertTrue((f.time.to_numpy() == np.datetime64("2026-12-27T10:00")).all())
+            self.assertTrue((f.direction == "A").all())
+            self.assertTrue((f.lat == 55.).all())
             np.testing.assert_allclose(f.t.to_numpy(), [7, np.nan, 9], equal_nan=True)
             np.testing.assert_allclose(f.s.to_numpy(), [33, np.nan, 35], equal_nan=True)
             np.testing.assert_allclose(f.p.to_numpy(), [10, np.nan, 30], equal_nan=True)
+
+    def test_parameter_specific_modes_and_raw_cf_fill(self):
+        import importlib.util
+        if importlib.util.find_spec("xarray") is None or importlib.util.find_spec("argopy") is None:
+            self.skipTest("Requires the scientific runner environment")
+        import numpy as np
+        import xarray as xr
+        import argo
+        dims = ("N_PROF", "N_LEVELS")
+        fields = {
+            "PLATFORM_NUMBER": ("N_PROF", np.array([b"1901393"], dtype="S8")),
+            "CYCLE_NUMBER": ("N_PROF", [232]),
+            "DIRECTION": ("N_PROF", np.array([b"A"])),
+            "DATA_MODE": ("N_PROF", np.array([b"D"])),
+            "JULD": ("N_PROF", np.array(["2026-12-27T10:00"], dtype="datetime64[ns]")),
+            "JULD_QC": ("N_PROF", np.array([b"1"])),
+            "LATITUDE": ("N_PROF", [55.]), "LONGITUDE": ("N_PROF", [-35.]),
+            "POSITION_QC": ("N_PROF", np.array([b"1"])),
+            "STATION_PARAMETERS": (("N_PROF", "N_PARAM"), np.array([[b"PRES".ljust(64), b"TEMP".ljust(64), b"PSAL".ljust(64)]], dtype="S64")),
+            "PARAMETER_DATA_MODE": (("N_PROF", "N_PARAM"), np.array([[b"D", b"R", b"A"]])),
+        }
+        for name, raw, adj in (("PRES", [10,20,30], [10,20,30]),
+                              ("TEMP", [8,9,np.nan], [7,8,9]),
+                              ("PSAL", [34,35,36], [33,34,35])):
+            fields[name] = (dims, np.array([raw], dtype=float))
+            fields[name+"_QC"] = (dims, np.array([[b"1",b"1",b"1"]]))
+            fields[name+"_ADJUSTED"] = (dims, np.array([adj], dtype=float))
+            fields[name+"_ADJUSTED_QC"] = (dims, np.array([[b"1",b"1",b"1"]]))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"modes.nc"
+            xr.Dataset(fields, attrs={"Conventions":"Argo-3.1"}).to_netcdf(
+                path, engine="netcdf4", encoding={"TEMP":{"_FillValue":99999.}})
+            data = gdac.decode_profile(path)
+            f = argo.point_frame(data)
+            np.testing.assert_allclose(f.t.to_numpy(), [8,9,np.nan], equal_nan=True)
+            np.testing.assert_allclose(f.s.to_numpy(), [33,34,35], equal_nan=True)
+
+    def test_software_decode_failure_preserves_cached_netcdf(self):
+        import importlib.util
+        if importlib.util.find_spec("xarray") is None or importlib.util.find_spec("argopy") is None:
+            self.skipTest("Requires the scientific runner environment")
+        import argopy
+        import argo
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"profile.nc"
+            raw = b"CDF\x01downloaded"
+            path.write_bytes(raw)
+            with patch.object(argopy, "DataFetcher", side_effect=RuntimeError("ERDDAP unavailable")), \
+                 patch.object(gdac, "cached_window", return_value=("fixture", [path])), \
+                 patch.object(gdac, "decode_profile", side_effect=ValueError("decoder failure")):
+                with self.assertRaisesRegex(RuntimeError, "raw file retained"):
+                    argo.run(dt.date(2026,12,28), 30)
+            self.assertEqual(path.read_bytes(), raw)
+
 
 if __name__ == "__main__":
     unittest.main()
