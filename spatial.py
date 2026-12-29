@@ -46,7 +46,7 @@ def map_current(kind,day,digest):
     try:
         meta=json.loads((MAPS/f'{kind}.json').read_text())
         names=ICE_PROJECTIONS if kind=='ice' else PROJECTIONS
-        return meta['date']==str(day) and meta['style']==STYLE and meta.get('input_sha256')==digest and all(
+        return meta['date']==str(day) and (kind!='sst' or meta.get('reference_period')=='1991-2020') and meta['style']==STYLE and meta.get('input_sha256')==digest and all(
             fingerprint(MAPS/f'{kind}-{name}.png')==meta['sha256'][f'{kind}-{name}.png'] for name in names)
     except (OSError,KeyError,ValueError):return False
 
@@ -74,10 +74,10 @@ def map_sst(path, day):
     import xarray as xr
     with xr.open_dataset(path) as ds:
         if date_from_time(ds.time.values)!=day: raise ValueError('OISST date mismatch')
-        a=normal_grid(ds['anom']).load()
-        u=str(a.attrs.get('units','')).lower().replace(' ','').replace('_','')
-        if u not in ('degreecelsius','degreescelsius','degreec','degreesc','degc','celsius','c','°c'): raise ValueError('Unexpected OISST anomaly units: '+u)
-    return a.where(abs(a)<30)
+        a=ds['sst'].load()
+    from oisst_reference import departure
+    return departure(a,day)
+
 def map_ice(path,day,hemi):
     import xarray as xr
     with xr.open_dataset(path) as ds:
@@ -135,7 +135,7 @@ def render(kind,fields,day,subtitle,source):
         for png in stage.glob('*.png'): png.replace(MAPS/png.name)
     import hashlib
     checksums={f'{kind}-{name}.png':hashlib.sha256((MAPS/f'{kind}-{name}.png').read_bytes()).hexdigest() for name in (ICE_PROJECTIONS if kind=='ice' else PROJECTIONS)}
-    meta={'sha256':checksums,'date':str(day),'title':title,'subtitle':subtitle,'source':source,'generated_utc':dt.datetime.now(UTC).isoformat(),'style':STYLE,'ice_blue_background':kind=='ice'}
+    meta={'sha256':checksums,'date':str(day),'title':title,'subtitle':subtitle,'source':source,'generated_utc':dt.datetime.now(UTC).isoformat(),'style':STYLE,'ice_blue_background':kind=='ice','reference_period':'1991-2020' if kind in ('air','sst') else None}
     atomic(MAPS/f'{kind}.json',json.dumps(meta,indent=2).encode())
 
 def _render_projections(kind,fields,day,subtitle,source,title,units,bounds,cmap,norm,stage):
@@ -195,7 +195,7 @@ def current_sst():
     if not latest.is_file() or fingerprint(latest)!=digest:atomic(latest,path.read_bytes())
     if map_current('sst',day,digest):
         print('SST map input unchanged',flush=True);return day
-    render('sst',map_sst(path,day),day,'Daily SST anomaly vs 1971–2000 · '+('preliminary' if prelim else 'final'),'NOAA/NCEI OISST v2.1 · 0.25° analysis; displayed at 0.5°')
+    render('sst',map_sst(path,day),day,'Daily SST anomaly vs 1991–2020 · '+('preliminary' if prelim else 'final'),'NOAA/NCEI OISST v2.1 · 0.25° analysis; displayed at 0.5°')
     remember_input('sst',digest)
     return day
 def current_ice():
@@ -401,7 +401,7 @@ def main():
         if a.sst_file and a.ice_files:p.error('Select one local product per run')
         if a.sst_file:
             with xr.open_dataset(a.sst_file) as ds:day=date_from_time(ds.time.values)
-            render('sst',map_sst(a.sst_file,day),day,'Daily SST anomaly vs 1971–2000; local source file','NOAA/NCEI OISST v2.1 · 0.25° analysis; displayed at 0.5°')
+            render('sst',map_sst(a.sst_file,day),day,'Daily SST anomaly vs 1991–2020; local source file','NOAA/NCEI OISST v2.1 · 0.25° analysis; displayed at 0.5°')
         else:
             with xr.open_dataset(a.ice_files[0]) as ds:day=date_from_time(ds.time.values)
             fields=[(h,map_ice(f,day,h)) for h,f in zip(('north','south'),a.ice_files)]

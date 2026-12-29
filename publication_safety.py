@@ -67,7 +67,12 @@ def retain_maps(old,fresh,previous_site,site,approved):
         if not b.startswith(b'\x89PNG\r\n\x1a\n') or hashlib.sha256(b).hexdigest()[:12]!=match[1]:
             raise ValueError('Previous map checksum failed: '+rel)
         atomic(Path(site)/rel,b)
-        new[key]=dict(m,retained=True)
+        obj=dict(m,retained=True)
+        if rel.startswith('maps/sla-'):
+            obj.update(reference_period='1993-2012',caption='Native DUACS 1993–2012 sea level reference; not a 1991–2020 climate anomaly.')
+        if rel.startswith('maps/op-') and '-departure-' in rel:
+            obj.update(reference_period='1993-2020',caption='Unadjusted cross-product departure from GLORYS 1993–2020 monthly climatology; not a 1991–2020 climate anomaly.')
+        new[key]=obj
         retained.append(m['title'])
     fresh['maps']=list(new.values())
     return retained

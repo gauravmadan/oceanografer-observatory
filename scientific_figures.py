@@ -4,10 +4,16 @@ import numpy as np
 import pandas as pd
 from figure_style import setup, BG, FG, MUTED, GRID, GOLD, BLUE, RED, TEAL, DECADES
 plt=setup()
-from annual_mean import annual_mean, annual_gaps, METHOD
+from figure_style import wordmark
+from reference_period import STANDARD, LABEL, NATIVE
 import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator
-SEASONAL={'era5_pulse_global_t2m_c':(1991,2020),'arctic_ice_extent_mkm2':(1981,2010),'antarctic_ice_extent_mkm2':(1981,2010),'global60_sst_anomaly_c':(None,None),'global60_sst_c':(None,None)}
+SEASONAL={key:(1991,2020) for key in (
+    'era5_pulse_global_t2m_c','era5_pulse_global_anomaly_c',
+    'arctic_ice_extent_mkm2','antarctic_ice_extent_mkm2',
+    'arctic_ice_anomaly_mkm2','antarctic_ice_anomaly_mkm2',
+    'global60_sst_anomaly_c','global60_sst_c','spna_sst_anomaly_c','spna_sst_c')}
+
 DAYS=pd.date_range('2001-01-01','2001-12-31').strftime('%m-%d')
 def clean(points):
     if not points:return pd.Series(dtype=float)
@@ -23,15 +29,27 @@ def matrix(s):
 def reference(m, years, minimum):
     a=m.reindex(columns=list(years));return a.mean(axis=1).where(a.count(axis=1)>=minimum)
 def canvas(title,subtitle,unit):
-    f,ax=plt.subplots(figsize=(12,6.5))
-    f.subplots_adjust(left=.105,right=.965,bottom=.18,top=.79)
-    f.text(.105,.935,title,fontsize=24 if len(title)<51 else 19,fontweight='semibold',ha='left',va='top')
-    f.text(.105,.855,subtitle,fontsize=12,color=MUTED,ha='left',va='top')
-    ax.set_ylabel(unit,fontsize=12);ax.grid(axis='y');ax.yaxis.set_major_locator(MaxNLocator(7))
-    ax.tick_params(length=4);return f,ax
-def note(f,source,detail):
-    f.text(.105,.075,source,fontsize=10,color=MUTED)
-    f.text(.105,.039,detail,fontsize=9,color=MUTED)
+    from textwrap import fill
+    f,ax=plt.subplots(figsize=(12,7))
+    lines=fill(title.upper(),66)
+    details=fill(subtitle,116) if subtitle else ''
+    title_y=.945
+    title_pt=22 if len(title)<62 else 18
+    # Reserve height explicitly for wrapped titles and the metadata line.
+    subtitle_y=title_y-(lines.count('\n')+1)*title_pt/72/7*1.25-.025
+    plot_top=min(.79,subtitle_y-(details.count('\n')+1)*10.5/72/7*1.3-.025)
+    f.subplots_adjust(left=.105,right=.96,bottom=.22,top=plot_top)
+    f.text(.105,title_y,lines,fontsize=title_pt,fontweight='bold',ha='left',va='top',linespacing=1.05)
+    if details:f.text(.105,subtitle_y,details,fontsize=10.5,color=MUTED,ha='left',va='top')
+    ax.set_ylabel(unit,fontsize=12);ax.grid(axis='y',alpha=.6);ax.yaxis.set_major_locator(MaxNLocator(7))
+    ax.tick_params(length=5,width=1.1);return f,ax
+def note(f,source,detail,url=None):
+    from textwrap import fill
+    from urllib.parse import urlsplit
+    domain=urlsplit(url).netloc if url else ""
+    f.text(.105,.098,fill("DATA: "+source+("  |  SOURCE: "+domain if domain else ""),100),fontsize=9.5,color=FG,va='top')
+    f.text(.105,.067,fill(detail,103),fontsize=8.5,color=MUTED,va='top')
+    wordmark(f,.96,.024)
 def gaps(s,gap_factor=2.1):
     if len(s)<3:return s
     cadence=s.index.to_series().diff().dropna().median()
@@ -47,9 +65,9 @@ def write(f,site,key,meta,caption,date,kind):
     digest=hashlib.sha256(tmp.read_bytes()).hexdigest()[:12];dest=path/(key+'-'+digest+'.png');tmp.replace(dest)
     return {'file':'maps/'+dest.name,'title':meta['title'],'section':meta['section'],
             'source':meta['source'],'source_url':meta.get('source_url'),'caption':caption,'series_id':meta.get('id'),
-            'observation_date':date,'kind':kind}
+            'observation_date':date,'kind':kind,'reference_period':meta.get('reference_period')}
 def timeseries(meta,s,site):
-    anomaly='anomaly' in meta['id'] or meta['id'] in ('nino34_ersstv6_c','gistemp_monthly_c','gistemp_annual_c')
+    anomaly=meta['id'] in STANDARD and not meta['id'].endswith('climatology_c')
     f,ax=canvas(meta['title'],meta['definition'],meta['unit'])
     g=gaps(s,1.1 if meta["id"]=="co2_mlo_daily_ppm" else 2.1)
     if anomaly:
@@ -58,39 +76,45 @@ def timeseries(meta,s,site):
         ax.fill_between(g.index,g.values,0,where=g.values<0,color=BLUE,alpha=.65)
         ax.plot(g.index,g.values,lw=.65,color=FG,alpha=.5)
     else:ax.plot(g.index,g.values,lw=1.3,color=TEAL,marker='o' if len(s)<20 else None)
-    annual=annual_mean(s,meta['id'])
-    if not annual.empty:
-        plotted=annual_gaps(annual)
-        ax.plot(plotted.index,plotted.values,color=GOLD,lw=2.2,zorder=5,marker='o',markersize=3.7,label='Annual mean (available data)')
-        ax.legend(loc='upper left',fontsize=10)
     loc=mdates.AutoDateLocator(minticks=4,maxticks=8);ax.xaxis.set_major_locator(loc);ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(loc))
     ax.margins(x=.015)
     start,end=s.index[0].date().isoformat(),s.index[-1].date().isoformat()
-    note(f,meta['source'],f'{start} to {end}  |  {meta.get("quality","Published observations")}')
-    return write(f,site,meta['id']+'-history',meta,meta['definition']+'. Gaps are not interpolated.'+(' '+METHOD if not annual.empty else ''),end,'history')
+    reference='  |  Reference: '+LABEL if meta['id'] in STANDARD else ('  |  Native reference: '+NATIVE[meta['id']] if meta['id'] in NATIVE else '')
+    note(f,meta['source'],f'{start} to {end}  |  {meta.get("quality","Published observations")}'+reference,meta.get('source_url'))
+    return write(f,site,meta['id']+'-history',meta,meta['definition']+'. Native observations only; gaps are not interpolated.',end,'history')
 def seasonal(meta,s,site):
     m=matrix(s);years=sorted(m.columns)
     if not years or len(s)<60:return None
     latest=years[-1];x=np.arange(365)
     f,ax=canvas(meta['title'],f'Seasonal evolution · latest available year {latest}',meta['unit'])
     first,last=SEASONAL[meta['id']]
-    if first:
-        ref=reference(m,range(first,last+1),20 if meta['id'].endswith('_ice_extent_mkm2') else 24)
-        if ref.notna().sum()>200:ax.plot(x,ref,color=FG,lw=1.6,ls='--',label=f'{first}–{last} mean',zorder=4)
-    for decade in range((years[0]//10)*10,latest//10*10,10):
-        curve=reference(m,range(decade,decade+10),8)
-        if curve.notna().sum()>200:ax.plot(x,curve,color=DECADES.get(decade,'#a0a0a0'),lw=1.25,alpha=.90,label=f'{decade}s')
-    if latest-1 in m:ax.plot(x,m[latest-1],color=RED,lw=1.25,label=str(latest-1))
-    ax.plot(x,m[latest],color=GOLD,lw=3,label=str(latest),zorder=5)
+    historical=m.loc[:,m.columns<latest]
+    if len(historical.columns):
+        lo,hi=historical.min(axis=1),historical.max(axis=1)
+        valid=historical.count(axis=1)>=2
+        ax.fill_between(x,lo.to_numpy(float),hi.to_numpy(float),where=valid.to_numpy(),color='#727a80',alpha=.62,
+                        label=f'Historical range · {years[0]}–{historical.columns[-1]}')
+    if meta['id'] in STANDARD:
+        ax.axhline(0,color=MUTED,lw=.9,ls='--',label='1991–2020 reference',zorder=2)
+    else:
+        ref=reference(m,range(first,last+1),27)
+        if ref.notna().sum()>200:ax.plot(x,ref,color='#8cb9bd',lw=1.5,ls='--',label=f'{first}–{last} mean',zorder=3)
+    if latest-1 in m:ax.plot(x,m[latest-1],color=FG,lw=1.5,label=str(latest-1),zorder=4)
+    ax.plot(x,m[latest],color=RED,lw=2.8,label=str(latest),zorder=5)
+    latest_values=m[latest].dropna()
+    if not latest_values.empty:
+        i=DAYS.get_loc(latest_values.index[-1]);ax.scatter([i],[latest_values.iloc[-1]],color=RED,s=25,zorder=6)
     ax.set_xlim(0,364)
     month=pd.date_range('2001-01-01','2001-12-01',freq='MS')
-    ax.set_xticks(month.dayofyear-1,month.strftime('%b'))
-    ax.legend(loc='upper center',bbox_to_anchor=(.5,-.085),ncol=min(7,len(ax.lines)),fontsize=9,handlelength=2)
-    f.subplots_adjust(bottom=.25)
+    ax.set_xticks(month.day_of_year-1,month.strftime('%b'))
+    ax.legend(loc='upper center',bbox_to_anchor=(.5,-.085),ncol=2,fontsize=9,handlelength=2)
+    f.subplots_adjust(bottom=.29)
     end=s.index[-1].date().isoformat()
-    note(f,meta['source'],f'Latest observation: {end}  |  Feb 29 omitted; incomplete years retained')
+    refnote=' | Reference: 1991–2020' if meta['id'] in STANDARD or len(ref.dropna())>200 else ''
+    note(f,meta['source'],f'Latest observation: {end}{refnote} | Feb 29 omitted; no gap filling',meta.get('source_url'))
     meta=dict(meta,title=meta['title']+' · seasonal cycle')
-    return write(f,site,meta['id']+'-seasonal',meta,'Calendar-day means: completed decades require at least eight yearly values per day; reference requires 20 yearly samples for ice and 24 for air temperature. Missing dates are not filled.',end,'seasonal')
+    return write(f,site,meta['id']+'-seasonal',meta,'Grey envelope: observed daily extrema across available earlier years (at least two samples per calendar day); white: preceding year if available; coral: most recent available year. Missing dates are not filled.',end,'seasonal')
+
 def research_plot(study,site):
     if not study['experiments']:return None
     f,ax=canvas(study['diagnostic'],'Equal-weight model means · 5th–95th percentile across models',study['unit'])
@@ -116,18 +140,15 @@ def rapid_comparison(series,site):
     wanted=[('rapid_amoc_sv','Depth',BLUE),('rapid_amoc_sigma0_sv','σ₀',TEAL),('rapid_amoc_sigma2_sv','σ₂',PURPLE)]
     by={s['id']:s for s in series}
     if not all(k in by for k,_,_ in wanted):return None
-    f,ax=canvas('RAPID AMOC across coordinate systems','Native monthly observations (faint) and available-data annual means (solid)','Sv')
+    f,ax=canvas('RAPID AMOC across coordinate systems','Native monthly observations · no annual smoothing','Sv')
     last=[]
     for k,label,col in wanted:
         s=clean(by[k]['points']);g=gaps(s)
-        ax.plot(g.index,g.values,color=col,lw=.6,alpha=.24)
-        annual=annual_mean(s,k);g=annual_gaps(annual)
-        if not annual.empty:ax.plot(g.index,g.values,color=col,lw=2,marker='o',markersize=3.7,label=label)
-        else:ax.plot([],[],color=col,lw=1,label=label+' (monthly)')
+        ax.plot(g.index,g.values,color=col,lw=1.4,label=label)
         last.append(s.index[-1].date().isoformat())
     ax.legend(loc='upper right',ncol=3)
     note(f,'RAPID-MOCHA-WBTS','Coordinate-specific maxima; not independent observing arrays.')
-    return write(f,site,'rapid-coordinate-comparison',{'title':'RAPID AMOC · depth and density coordinates','section':'circulation','source':'RAPID-MOCHA-WBTS'},'Monthly curves and calendar-year means; σ₀ and σ₂ use distinct main-cell thresholds. '+METHOD,min(last),'comparison')
+    return write(f,site,'rapid-coordinate-comparison',{'title':'RAPID AMOC · depth and density coordinates','section':'circulation','source':'RAPID-MOCHA-WBTS'},'Native monthly curves; σ₀ and σ₂ use distinct main-cell thresholds.',min(last),'comparison')
 
 def create_figures(series,research,site):
     result=[]

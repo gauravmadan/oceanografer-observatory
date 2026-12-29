@@ -14,6 +14,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent
 UTC = dt.timezone.utc
+from reference_period import monthly_rebase
 OHC_BASE = "https://www.ncei.noaa.gov/data/oceans/woa/DATA_ANALYSIS/3M_HEAT_CONTENT/DATA/basin/yearly/"
 URLS = {
     "gistemp": "https://data.giss.nasa.gov/gistemp/tabledata_v4/GLB.Ts+dSST.csv",
@@ -52,7 +53,7 @@ def gistemp(body):
         annual = number(r.get("J-D"))
         if y < dt.datetime.now(UTC).year and all(v is not None and abs(v) < 10 for v in months) and annual is not None and abs(annual) < 10:
             add(rows, "gistemp_annual_c", date(y, 7), annual, "NASA GISTEMP v4; 1951-1980; J-D annual")
-    return rows
+    return monthly_rebase(rows)
 
 def co2(body):
     """NOAA GML daily Mauna Loa trends archive (headerless or labelled CSV)."""
@@ -109,7 +110,7 @@ def nino(body):
             v = number(raw)
             if v is not None and abs(v) < 10:
                 add(rows, "nino34_ersstv6_c", date(y, m), v, "NOAA PSL ERSST v6 Niño 3.4; 1981-2010")
-    return rows
+    return monthly_rebase(rows)
 
 def ohc(body, basin):
     prefix = f"ohc_{basin}_2000"

@@ -6,32 +6,19 @@ import pandas as pd
 from common import *
 BASE='https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/access/avhrr'
 ICE='https://noaadata.apps.nsidc.org/NOAA/G02135'
-REGIONS={'global60':(-60,60,None,None),'spna':(45,65,-60,-10)}
+from oisst_reference import REGIONS, normalized, regional, table, baseline, URLS as REFERENCE_URLS
+from reference_period import ice_derived
 def regional_sst(ds,day,quality,source):
+    a=ds['sst']
+    if 'time' not in a.dims or a.sizes['time']!=1 or pd.Timestamp(a.time.values[0]).date()!=day:
+        raise ValueError('Expected one SST field for requested day')
+    values=regional(normalized(a))
+    means=table()
     rows=[]
-    # One verified daily field; no silent level or time selection.
-    for variable,suffix in [('sst','sst_c'),('anom','sst_anomaly_c')]:
-        da=ds[variable]
-        if 'time' not in da.dims or da.sizes['time']!=1:
-            raise ValueError(f'{variable}: expected one daily time record')
-        if pd.Timestamp(da.time.values[0]).date()!=day:
-            raise ValueError(f'{variable}: file date differs from requested {day}')
-        da=da.squeeze(drop=True)
-        if set(da.dims)!={'lat','lon'}: raise ValueError(f'Unexpected dimensions {da.dims}')
-        units=str(da.attrs.get('units','')).lower().replace(' ','').replace('_','')
-        if units not in {'degrees celsius'.replace(' ',''),'degreecelsius','degreesc','degreec','celsius','degc','c','°c'}:
-            raise ValueError(f'Unexpected SST units {da.attrs.get("units")}')
-        lon=((da.lon+180)%360)-180
-        da=da.assign_coords(lon=lon).sortby('lon').sortby('lat')
-        for region,(south,north,west,east) in REGIONS.items():
-            box=da.sel(lat=slice(south,north))
-            if west is not None: box=box.sel(lon=slice(west,east))
-            box=box.where(np.isfinite(box))
-            w=np.cos(np.deg2rad(box.lat))
-            value=float(box.weighted(w).mean(('lat','lon'),skipna=True).values)
-            if not np.isfinite(value) or not (-5 < value < 45 if variable=='sst' else -20 < value < 20):
-                raise ValueError(f'Unphysical or missing {region} {variable}: {value}')
-            rows.append((f'{region}_{suffix}',stamp(day),value,quality,source))
+    for region,value in values.items():
+        rows.append((f'{region}_sst_c',stamp(day),value,quality,source))
+        rows.append((f'{region}_sst_anomaly_c',stamp(day),value-baseline(means,region,day),quality,
+                     source+'; NOAA PSL 1991-2020 daily reference; '+REFERENCE_URLS[0]))
     return rows
 
 def parse_ice(text,hemi,source):
@@ -47,18 +34,12 @@ def parse_ice(text,hemi,source):
         if d in parsed: raise ValueError(f'Duplicate ice date {d}')
         parsed[d]=(v,m)
     if len(parsed)<10000 or min(parsed).year>1981: raise ValueError('Unexpectedly incomplete ice history')
-    baseline={}
-    for d,(v,m) in parsed.items():
-        if 1981<=d.year<=2010: baseline.setdefault((d.month,d.day),[]).append(v)
     rows=[]
     for d,(v,m) in sorted(parsed.items()):
         rows.append((f'{hemi}_ice_extent_mkm2',stamp(d),v,'as_published',source))
-        if np.isfinite(m) and 0<=m<=35: rows.append((f'{hemi}_ice_missing_mkm2',stamp(d),m,'as_published',source))
-        b=baseline.get((d.month,d.day),[])
-        if len(b)>=(5 if (d.month,d.day)==(2,29) else 20):
-            clim=float(np.mean(b))
-            rows.append((f'{hemi}_ice_climatology_mkm2',stamp(d),clim,'derived_1981_2010',source))
-            rows.append((f'{hemi}_ice_anomaly_mkm2',stamp(d),v-clim,'derived_1981_2010',source))
+        if np.isfinite(m) and 0<=m<=35:rows.append((f'{hemi}_ice_missing_mkm2',stamp(d),m,'as_published',source))
+    for key,d,v in ice_derived({d:v for d,(v,m) in parsed.items()},hemi):
+        rows.append((key,stamp(d),v,'derived_1991_2020',source+'; 1991-2020'))
     return rows,max(parsed)
 
 

@@ -210,3 +210,40 @@ https://developers.cloudflare.com/r2/pricing/
 https://docs.github.com/en/actions/reference/runners/github-hosted-runners
 https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows
 https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site
+
+### Reference-period / publication migration
+
+All climatological anomalies use the 1991–2020 reference. GISTEMP monthly and
+annual and ERSST Niño 3.4 are rebased from their native anomalies using the
+complete 30-year calendar-month (or annual) sample. Sea-ice extent uses each
+calendar day's available 1991–2020 observations, requiring at least 27 years
+(5 on Feb 29). Daily OISST uses the NOAA PSL native 0.25° 1991–2020 daily long-term
+mean; Feb 29 is the average of the Feb 28 and Mar 1 reference fields. Regional
+daily departures subtract the regional climatological mean from the absolute
+regional SST. Spatial differences use exact native grid alignment. Monthly
+OISST and ERA5 already have a 1991–2020 reference. GFS is an unadjusted
+cross-product departure from equivalent ERA5 sampling.
+
+Native DUACS sea level reference (1993–2012), GLORYS cross-product departures
+(1993–2020), potential density anomaly, kinetic energy of anomalous velocity,
+and heat-content changes since 2005 are not recast as climate anomalies.
+
+The first cloud run downloads NOAA's daily reference (listed size ~1.4 GB)
+and stores only a compressed, SST-only native grid plus regional climatology
+in the private checkpoint. This is a one-time download/derivation; the
+existing 8 GB namespace budget remains enforced. Archived anomaly timestamps
+are preserved in one SQLite transaction with an idempotent migration marker.
+The cached SST maps are regenerated using the original dated SST grids.
+Any failed migration or snapshot reference check stops checkpoint and site
+writes. Figures show native time series without annual-mean overlays; the
+interactive checkbox is still optional and off by default.
+
+**Read-only validation on the staging branch** (restore checkpoint and run
+migration in the temporary GitHub runner, without saving or publishing):
+
+    gh workflow run observatory.yml --ref baseline-1991-2020 -f mode=validate
+    gh run watch
+
+Once successful and merged, run `--ref main -f mode=publish-only` to commit the
+migrated checkpoint and publish. Subsequent scheduled runs reuse it. No changes
+to the R2 or website credentials or schedule are required.
