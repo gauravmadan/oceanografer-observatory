@@ -1,5 +1,6 @@
 """Original Oceanografer publication theme. Same conventions for maps and series."""
 import numpy as np
+from pathlib import Path
 STYLE='oceanografer-figures-r2'
 BG='#101214'
 FG='#f4f3f0'
@@ -15,11 +16,33 @@ GOLD='#ffd166'
 TEAL='#52c7b7'
 PURPLE='#a98be3'
 DECADES={1940:'#B7A1DF',1950:'#847DE6',1960:'#5C99E8',1970:'#55C4E3',1980:'#42C8AE',1990:'#8BD178',2000:'#C4DA66',2010:'#FFD166',2020:'#F4A35D'}
+FONT_DIR=Path(__file__).resolve().parent/'fonts'
+PUBLICATION_FONT='Montserrat'
+_fonts_registered=False
+def register_fonts():
+    """Register the bundled static faces without relying on runner system fonts."""
+    global _fonts_registered
+    if _fonts_registered:return
+    from matplotlib import font_manager
+    paths=[FONT_DIR/f'Montserrat-{style}.otf' for style in ('Regular','Bold')]
+    for p in paths:
+        if not p.is_file():raise FileNotFoundError(f'Missing publication font: {p}')
+    # Prefer exactly the version shipped with this project, even on a Mac or
+    # runner that also has Montserrat installed. addfont clears lookup caches.
+    manager=font_manager.fontManager
+    manager.ttflist[:]=[entry for entry in manager.ttflist if entry.name!=PUBLICATION_FONT]
+    for p in paths:manager.addfont(p)
+    _fonts_registered=True
+def publication_font(size,weight='normal'):
+    from matplotlib.font_manager import FontProperties
+    register_fonts()
+    return FontProperties(family=[PUBLICATION_FONT,'DejaVu Sans'],size=size,weight=weight)
 def setup():
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    plt.rcParams.update({'font.family':'DejaVu Sans','figure.facecolor':BG,'axes.facecolor':BG,
+    register_fonts()
+    plt.rcParams.update({'font.family':[PUBLICATION_FONT,'DejaVu Sans'],'mathtext.fontset':'dejavusans','figure.facecolor':BG,'axes.facecolor':BG,
         'savefig.facecolor':BG,'text.color':FG,'axes.labelcolor':FG,'axes.edgecolor':'#8d9397',
         'xtick.color':MUTED,'ytick.color':MUTED,'font.size':11,'axes.titlesize':15,
         'axes.titleweight':'normal','axes.spines.top':False,'axes.spines.right':False,
@@ -58,19 +81,74 @@ def polar_extent(ax,hemisphere,edge=45):
     phi=np.linspace(0,2*np.pi,361)
     ax.set_boundary(Path(np.c_[.5+.5*np.cos(phi),.5+.5*np.sin(phi)],closed=True),transform=ax.transAxes)
 
-def wordmark(fig,x=.96,y=.025):
-    """Website wordmark: mono capitals, tracked, amber full stop on dark ground."""
+def wrap_pixels(fig,text,points,weight='normal',width=.845):
+    """Wrap to the actual Montserrat glyph widths, including long source URLs."""
+    prop=publication_font(points,weight)
+    renderer=fig.canvas.get_renderer()
+    target=fig.bbox.width*width
+    def measure(s):return renderer.get_text_width_height_descent(s,prop,False)[0]
+    lines=[]
+    for paragraph in str(text).splitlines() or ['']:
+        current=''
+        for word in paragraph.split():
+            trial=(current+' '+word).strip()
+            if measure(trial)<=target:
+                current=trial;continue
+            if current:lines.append(current);current=''
+            # Break an unusually long unspaced identifier rather than overflow.
+            if measure(word)>target:
+                part=''
+                for char in word:
+                    if part and measure(part+char)>target:
+                        lines.append(part);part=''
+                    part+=char
+                current=part
+            else:current=word
+        if current:lines.append(current)
+    return '\n'.join(lines)
+
+def wordmark(fig,x=.96,y=.075,size=23):
+    """Website's tracked IBM Plex Mono mark, anchored at its vertical centre."""
     from matplotlib.offsetbox import TextArea, HPacker, AnchoredOffsetbox
-    from matplotlib import font_manager
-    from pathlib import Path
-    font=Path(__file__).resolve().parent/'fonts'/'IBMPlexMono-Medium.ttf'
+    from matplotlib.font_manager import FontProperties
+    font=FONT_DIR/'IBMPlexMono-Medium.ttf'
     if not font.is_file():raise FileNotFoundError('Missing bundled website wordmark font')
-    prop=font_manager.FontProperties(fname=font, size=11)
-    size=11
+    prop=FontProperties(fname=font,size=size)
     chars=[TextArea(c,textprops=dict(fontproperties=prop,
                      color='#D08A3C' if c=='.' else '#DCEBEC')) for c in 'OCEANOGRAFER.']
     mark=HPacker(children=chars,align='baseline',pad=0,sep=size*.22)
-    box=AnchoredOffsetbox(loc='lower right',child=mark,frameon=False,pad=0,borderpad=0,
+    box=AnchoredOffsetbox(loc='center right',child=mark,frameon=False,pad=0,borderpad=0,
                          bbox_to_anchor=(x,y),bbox_transform=fig.transFigure)
-    fig.add_artist(box)
+    box.set_gid('oceanografer-wordmark');fig.add_artist(box)
     return box
+
+def publication_footer(fig,entries,xleft=.105,xright=.96,y=.075,max_height=.115):
+    """Compact, left-aligned provenance and a prominent right-hand brand.
+
+    Both boxes share their vertical midpoint. Measure their extents rather
+    than estimating with character counts; wrap long details on narrow maps.
+    The caller reserves the footer band outside the plotting area.
+    """
+    from matplotlib.offsetbox import TextArea, VPacker, AnchoredOffsetbox
+    renderer=fig.canvas.get_renderer()
+    area=xright-xleft
+    size=23*min(1,fig.get_figwidth()/12)
+    mark=wordmark(fig,xright,y,size)
+    # Leave a consistent gutter between the provenance and brand.
+    mark_width=mark.get_window_extent(renderer).width/fig.bbox.width
+    left_width=area-mark_width-.035
+    if left_width<.30:raise ValueError('Publication footer is too narrow')
+    for scale in (1.,.95,.9,.85,.8,.75):
+        items=[TextArea(wrap_pixels(fig,text,pt*scale,weight,width=left_width),
+                textprops=dict(fontproperties=publication_font(pt*scale,weight),
+                               color=color,linespacing=1.05,ha='left'))
+                for text,pt,color,weight in entries if text]
+        stack=VPacker(children=items,align='left',pad=0,sep=1.2)
+        left=AnchoredOffsetbox(loc='center left',child=stack,frameon=False,pad=0,borderpad=0,
+                              bbox_to_anchor=(xleft,y),bbox_transform=fig.transFigure)
+        left.set_figure(fig)
+        extent=left.get_window_extent(renderer)
+        if extent.height<=fig.bbox.height*max_height and extent.x1<mark.get_window_extent(renderer).x0:break
+    else:raise ValueError('Publication footer text exceeds reserved band')
+    left.set_gid('oceanografer-provenance');fig.add_artist(left)
+    return left,mark

@@ -236,7 +236,7 @@ are preserved in one SQLite transaction with an idempotent migration marker.
 The cached SST maps are regenerated using the original dated SST grids.
 Any failed migration or snapshot reference check stops checkpoint and site
 writes. Figures show native time series without annual-mean overlays; the
-interactive checkbox is still optional and off by default. The static figures use the website’s IBM Plex Mono wordmark font (bundled under its SIL Open Font License) and its amber punctuation.
+interactive checkbox is still optional and off by default. The interactive plots retain the website typography. Static publication plots and newly generated maps use bundled Montserrat Regular and Bold (version 9.000, subset from the supplied OTF fonts, under the SIL Open Font License in fonts/OFL-Montserrat.txt). The publication chart footer uses tightly stacked, left-aligned data and source metadata, balanced against the enlarged website IBM Plex Mono wordmark and its amber punctuation. Both footer boxes are vertically centred against one another. Existing cached spatial products are retained until their collectors generate replacement figures.
 
 **Read-only validation on the staging branch** (restore checkpoint and run
 migration in the temporary GitHub runner, without saving or publishing):

@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from figure_style import setup, BG, FG, MUTED, GRID, GOLD, BLUE, RED, TEAL, DECADES
 plt=setup()
-from figure_style import wordmark
+from figure_style import publication_footer, wrap_pixels
 from reference_period import STANDARD, LABEL, NATIVE
 import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator
@@ -28,20 +28,6 @@ def matrix(s):
     a=a[a.day!='02-29'];return a.pivot(index='day',columns='year',values='value').reindex(DAYS)
 def reference(m, years, minimum):
     a=m.reindex(columns=list(years));return a.mean(axis=1).where(a.count(axis=1)>=minimum)
-def wrap_pixels(fig,text,points,weight='normal',width=.845):
-    """Wrap according to glyph extents, not character count."""
-    from matplotlib.font_manager import FontProperties
-    prop=FontProperties(family='DejaVu Sans',size=points,weight=weight)
-    renderer=fig.canvas.get_renderer()
-    target=fig.bbox.width*width
-    lines=[];current=''
-    for word in str(text).split():
-        trial=(current+' '+word).strip()
-        if current and renderer.get_text_width_height_descent(trial,prop,False)[0]>target:
-            lines.append(current);current=word
-        else:current=trial
-    if current:lines.append(current)
-    return '\n'.join(lines)
 def canvas(title,subtitle,unit):
     import re
     f,ax=plt.subplots(figsize=(12,7))
@@ -61,11 +47,11 @@ def canvas(title,subtitle,unit):
 def note(f,source,detail,url=None):
     from urllib.parse import urlsplit
     domain=urlsplit(url).netloc if url else ''
-    data=wrap_pixels(f,'DATA: '+source+('  |  SOURCE: '+domain if domain else ''),9.5,width=.84)
-    f.text(.105,.11,data,fontsize=9.5,color=FG,va='top')
-    y=.11-(data.count('\n')+1)*9.5/72/7*1.25-.012
-    f.text(.105,y,wrap_pixels(f,detail,8.5,width=.68),fontsize=8.5,color=MUTED,va='top')
-    wordmark(f,.96,.024)
+    publication_footer(f,[
+        ('DATA: '+source,9.5,FG,'normal'),
+        ('SOURCE: '+domain if domain else '',9, MUTED,'normal'),
+        (detail,8.8,MUTED,'normal'),
+    ])
 def gaps(s,gap_factor=2.1):
     if len(s)<3:return s
     cadence=s.index.to_series().diff().dropna().median()

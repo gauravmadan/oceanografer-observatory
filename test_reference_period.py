@@ -65,6 +65,29 @@ class ReferenceTests(unittest.TestCase):
             self.assertTrue(any(l.get_label()=='2000–2002 (3 yr)' for l in f.axes[0].lines))
             self.assertTrue(any(l.get_label()=='2003' for l in f.axes[0].lines))
             sf.plt.close(f)
+    def test_publication_typography_and_footer_geometry(self):
+        from matplotlib import font_manager
+        from figure_style import publication_font,publication_footer
+        for weight,file in [('normal','Montserrat-Regular.otf'),('bold','Montserrat-Bold.otf')]:
+            self.assertEqual(Path(font_manager.findfont(publication_font(12,weight))).name,file)
+        for size in [(12,7),(8,8.5),(13.2,6.5)]:
+            f=sf.plt.figure(figsize=size)
+            left,mark=publication_footer(f,[
+                ('DATA: Copernicus Climate Change Service / ECMWF (preliminary ERA5)',9.5,sf.FG,'normal'),
+                ('SOURCE: pulse.climate.copernicus.eu',9,sf.MUTED,'normal'),
+                ('Latest observation: 2026-11-27 | Reference: 1991–2020 | σ₀, m³, °C | no gap filling',8.8,sf.MUTED,'normal'),
+            ])
+            f.canvas.draw()
+            r=f.canvas.get_renderer()
+            a,b=left.get_window_extent(r),mark.get_window_extent(r)
+            self.assertAlmostEqual((a.y0+a.y1)/2,(b.y0+b.y1)/2,places=5)
+            self.assertLess(a.x1,b.x0)
+            self.assertGreaterEqual(a.y0,0)
+            self.assertGreaterEqual(b.y0,0)
+            self.assertLess(b.x1,f.bbox.width)
+            self.assertGreater(b.width/f.bbox.width,.24)
+            self.assertLess(a.y1,f.bbox.height*.15)
+            sf.plt.close(f)
     def test_decade_lines_are_individual_years_and_keep_gaps(self):
         meta={'id':'era5_pulse_global_anomaly_c','title':'Daily anomaly','definition':'Fixture','unit':'°C','section':'climate','source':'Fixture'}
         dates=pd.date_range('1990-01-01','2013-06-01',freq='D')
