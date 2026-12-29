@@ -36,7 +36,7 @@ def run(label,argv,timeout):
             rc=124
         out.seek(max(0,out.seek(0,os.SEEK_END)-180_000));raw=out.read().decode(errors='replace')
     diagnostic(label,raw+('\nCloud job timed out' if timed_out else ''))
-    if rc and label in ('Standardize 1991–2020 reference','Rebuild reference-dependent maps','Build publication snapshot'):
+    if rc and label in ('Standardize 1991–2020 reference','Rebuild reference-dependent maps'):
         print(redact(raw[-6000:]),flush=True)
     print(f'{label}: '+('OK' if rc==0 else f'FAILED (exit {rc})')+f' ({time.monotonic()-started:.0f}s)',flush=True)
     return rc

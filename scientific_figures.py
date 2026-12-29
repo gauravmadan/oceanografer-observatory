@@ -28,14 +28,29 @@ def matrix(s):
     a=a[a.day!='02-29'];return a.pivot(index='day',columns='year',values='value').reindex(DAYS)
 def reference(m, years, minimum):
     a=m.reindex(columns=list(years));return a.mean(axis=1).where(a.count(axis=1)>=minimum)
+def wrap_pixels(fig,text,points,weight='normal',width=.845):
+    """Wrap according to glyph extents, not character count."""
+    from matplotlib.font_manager import FontProperties
+    prop=FontProperties(family='DejaVu Sans',size=points,weight=weight)
+    renderer=fig.canvas.get_renderer()
+    target=fig.bbox.width*width
+    lines=[];current=''
+    for word in str(text).split():
+        trial=(current+' '+word).strip()
+        if current and renderer.get_text_width_height_descent(trial,prop,False)[0]>target:
+            lines.append(current);current=word
+        else:current=trial
+    if current:lines.append(current)
+    return '\n'.join(lines)
 def canvas(title,subtitle,unit):
-    from textwrap import fill
+    import re
     f,ax=plt.subplots(figsize=(12,7))
-    lines=fill(title.upper(),66)
-    details=fill(subtitle,116) if subtitle else ''
+    head=''.join(c.upper() if c.isascii() else c for c in title)
+    head=re.sub(r'(?<=\d) (M|DBAR|KM)(?=\b)',lambda m:' '+m.group(1).lower(),head)
     title_y=.945
     title_pt=22 if len(title)<62 else 18
-    # Reserve height explicitly for wrapped titles and the metadata line.
+    lines=wrap_pixels(f,head,title_pt,'bold')
+    details=wrap_pixels(f,subtitle,10.5) if subtitle else ''
     subtitle_y=title_y-(lines.count('\n')+1)*title_pt/72/7*1.25-.025
     plot_top=min(.79,subtitle_y-(details.count('\n')+1)*10.5/72/7*1.3-.025)
     f.subplots_adjust(left=.105,right=.96,bottom=.22,top=plot_top)
@@ -44,11 +59,12 @@ def canvas(title,subtitle,unit):
     ax.set_ylabel(unit,fontsize=12);ax.grid(axis='y',alpha=.6);ax.yaxis.set_major_locator(MaxNLocator(7))
     ax.tick_params(length=5,width=1.1);return f,ax
 def note(f,source,detail,url=None):
-    from textwrap import fill
     from urllib.parse import urlsplit
-    domain=urlsplit(url).netloc if url else ""
-    f.text(.105,.098,fill("DATA: "+source+("  |  SOURCE: "+domain if domain else ""),100),fontsize=9.5,color=FG,va='top')
-    f.text(.105,.067,fill(detail,103),fontsize=8.5,color=MUTED,va='top')
+    domain=urlsplit(url).netloc if url else ''
+    data=wrap_pixels(f,'DATA: '+source+('  |  SOURCE: '+domain if domain else ''),9.5,width=.84)
+    f.text(.105,.11,data,fontsize=9.5,color=FG,va='top')
+    y=.11-(data.count('\n')+1)*9.5/72/7*1.25-.012
+    f.text(.105,y,wrap_pixels(f,detail,8.5,width=.68),fontsize=8.5,color=MUTED,va='top')
     wordmark(f,.96,.024)
 def gaps(s,gap_factor=2.1):
     if len(s)<3:return s
