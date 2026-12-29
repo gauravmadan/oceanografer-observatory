@@ -388,6 +388,50 @@ OPTIONAL_CORE = {
 }
 
 
+
+def core_parameter_modes(station_parameters, parameter_modes):
+    """Extract per-profile core modes from NetCDF's fixed-width byte strings.
+
+    A mode table is authoritative when present. Unknown or absent modes remain
+    blank (ineligible for our raw/adjusted QC), never guessed from another
+    parameter or from the file-wide mode. Conflicting duplicate entries fail.
+    """
+    import numpy as np
+    def strings(values):
+        return np.char.strip(np.asarray(values).astype("U"), " \t\r\n\x00")
+    names, modes = strings(station_parameters), strings(parameter_modes)
+    if names.ndim != 2 or modes.shape != names.shape:
+        raise ValueError("Invalid Argo parameter-mode table shape")
+    result = {}
+    for param in CORE_PARAMETERS:
+        out = np.full(names.shape[0], "", dtype="U1")
+        for i in range(names.shape[0]):
+            matches = modes[i, names[i] == param]
+            normalized = {v if v in ("R", "A", "D") else "" for v in matches}
+            if len(normalized) > 1:
+                raise ValueError(f"Conflicting {param} modes in profile {i}")
+            if normalized:
+                out[i] = normalized.pop()
+        result[param + "_DATA_MODE"] = out
+    return result
+
+
+def expand_core_modes(ds):
+    """Avoid Argopy's bytes-versus-str bug when it splits a GDAC mode table."""
+    if "PARAMETER_DATA_MODE" not in ds:
+        return ds
+    names = ds["STATION_PARAMETERS"].transpose("N_PROF", "N_PARAM")
+    modes = ds["PARAMETER_DATA_MODE"].transpose("N_PROF", "N_PARAM")
+    for name, values in core_parameter_modes(names.values, modes.values).items():
+        ds[name] = ("N_PROF", values)
+    # Argopy's profile2point calls datamode.split internally. Since we already
+    # resolved the relevant parameters, remove the original table before that.
+    ds = ds.drop_vars(["STATION_PARAMETERS", "PARAMETER_DATA_MODE"])
+    if "N_PARAM" in ds.dims:
+        ds = ds.drop_dims("N_PARAM")
+    return ds
+
+
 def decode_profile(path):
     """Decode only the core-Argo fields, preserving CF dates, masks and modes.
 
@@ -416,6 +460,7 @@ def decode_profile(path):
                           decode_timedelta=False, decode_coords=False)
         # Match the original backend: cast standard Argo types before stacking.
         ds = ds.argo.cast_types()
+        ds = expand_core_modes(ds)
         ds = ds.rename({k: v for k, v in {"JULD": "TIME", "JULD_QC": "TIME_QC"}.items() if k in ds})
         # Match Argopy GDAC preprocessing's nominal 0.1 dbar pressure resolution.
         for name in ("PRES", "PRES_ADJUSTED"):

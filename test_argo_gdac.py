@@ -164,6 +164,30 @@ class ArgoCacheTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 1)
             self.assertTrue(any("circuit opened" in err for err in errors))
 
+    def test_extract_core_modes_from_padded_bytes(self):
+        import numpy as np
+        # Multiple profiles, different parameter ordering, unknown modes, and
+        # station parameters absent in an individual profile.
+        names = np.array([[b"PRES   ", b"TEMP", b"PSAL", b"DOXY"],
+                          [b"PSAL", b"PRES", b"TEMP ", b""],
+                          [b"PRES", b"DOXY", b"", b""]], dtype="S64")
+        modes = np.array([[b"D", b"R", b"A", b"R"],
+                          [b"R", b"A", b"D", b""],
+                          [b" ", b"D", b"", b""]])
+        result = gdac.core_parameter_modes(names, modes)
+        self.assertEqual(result["PRES_DATA_MODE"].tolist(), ["D","A",""])
+        self.assertEqual(result["TEMP_DATA_MODE"].tolist(), ["R","D",""])
+        self.assertEqual(result["PSAL_DATA_MODE"].tolist(), ["A","R",""])
+
+    def test_duplicate_conflicting_modes_are_not_guessed(self):
+        import numpy as np
+        with self.assertRaisesRegex(ValueError, "Conflicting TEMP modes"):
+            gdac.core_parameter_modes(np.array([[b"TEMP", b"TEMP"]]),
+                                      np.array([[b"R", b"D"]]))
+        with self.assertRaisesRegex(ValueError, "mode table shape"):
+            gdac.core_parameter_modes(np.array([[b"TEMP"]]),
+                                      np.array([[b"R", b"D"]]))
+
 
 class ArgoScientificTests(unittest.TestCase):
     def test_core_profile_decode_and_adjusted_qc(self):
