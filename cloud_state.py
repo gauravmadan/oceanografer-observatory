@@ -5,6 +5,8 @@ PREFIX='observatory-v1/'
 POINTER=PREFIX+'current.json'
 LIMIT=8_000_000_000 # conservative namespace-only budget, not a provider billing cap
 MAX_MANIFEST=16_000_000
+RETENTION=dt.timedelta(hours=48)
+MAX_REFS=512  # Guard corrupt metadata; routine twice-daily runs need about five refs.
 HEX=re.compile(r'[0-9a-f]{64}')
 ID=re.compile(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}')
 SUFFIXES={'.nc','.nc4','.cdf','.grib','.grib2','.grb','.grb2','.csv','.txt','.json','.html','.htm','.png','.sha256','.zip','.gz','.parquet','.npz','.npy','.dat'}
@@ -168,28 +170,64 @@ def pointer(store):
     b,etag=store.get(POINTER,optional=True)
     if b is None:return None,None
     p=json.loads(b)
-    if p.get('schema')!=1 or not isinstance(p.get('refs'),list) or not 1<=len(p['refs'])<=3:raise ValueError('Invalid checkpoint pointer')
+    if p.get('schema')!=1 or not isinstance(p.get('refs'),list) or not 1<=len(p['refs'])<=MAX_REFS:raise ValueError('Invalid checkpoint pointer')
     for r in p['refs']:validate_ref(r)
+    times=[ref_time(r) for r in p['refs']]
+    if len({r['id'] for r in p['refs']})!=len(times) or any(a<b for a,b in zip(times,times[1:])):raise ValueError('Unordered or duplicate checkpoint references')
     return p,etag
 def load_manifest(store,ref):
     validate_ref(ref);b,_=store.get(manifest_key(ref))
     if sha_bytes(b)!=ref['sha256']:raise ValueError('Manifest checksum mismatch')
     m=json.loads(b);validate_manifest(m);return m
-def prune(store,p,etag):
-    """Only unreferenced own objects older than 48h, after verified single-writer commit.
-    Never delete files outside the reserved prefix, never GC current/previous generations.
+def ref_time(ref):
+    """UTC creation time encoded in the immutable manifest identifier."""
+    validate_ref(ref)
+    return dt.datetime.strptime(ref['id'][:16],'%Y%m%dT%H%M%SZ').replace(tzinfo=dt.timezone.utc)
+
+def retained_refs(refs,now):
+    """Keep current and any generation superseded less than 48 hours ago.
+
+    The next newer checkpoint's timestamp is the retirement time, not the
+    object's upload time or the old generation's original creation time.
+    """
+    if not refs:return []
+    cutoff=now-RETENTION
+    return [refs[0]]+[old for newer,old in zip(refs,refs[1:]) if ref_time(newer)>cutoff]
+
+def expire_retired(store,p,etag,now):
+    """Atomically retire recovery refs, even when no fresh data arrived."""
+    if not p:return p,etag
+    refs=retained_refs(p['refs'],now)
+    if refs==p['refs']:return p,etag
+    reduced=dict(p,refs=refs)
+    # All references are checked before trimming. Fail closed on corruption.
+    for ref in p['refs']:load_manifest(store,ref)
+    store.put(POINTER,canonical(reduced),etag=etag)
+    actual,actual_etag=pointer(store)
+    if actual!=reduced:raise RuntimeError('Checkpoint changed while retiring old references')
+    print(f'Retired {len(p["refs"])-len(refs)} recovery checkpoints after 48 hours',flush=True)
+    return actual,actual_etag
+
+def prune(store,p,etag,now=None):
+    """Collect only unreachable immutable objects under the managed prefix.
+
+    All refs in the pointer are protected, including the recovery window.
+    Orphans are also protected for 48h after upload (e.g. interrupted commits).
+    A valid current checkpoint is never expired by object age alone.
     """
     if not p:return 0
+    now=now or dt.datetime.now(dt.timezone.utc)
     live={POINTER}
     for r in p['refs']:
         live.add(manifest_key(r))
         for v in load_manifest(store,r)['files'].values():live.add(blob_key(v['sha256']))
-    cutoff=dt.datetime.now(dt.timezone.utc)-dt.timedelta(hours=48)
-    candidates=[o['Key'] for o in store.listing() if o['Key'] not in live and o['LastModified']<cutoff and (re.fullmatch(re.escape(PREFIX)+r'blobs/[a-f0-9]{64}',o['Key']) or re.fullmatch(re.escape(PREFIX)+r'manifests/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\.json',o['Key']))]
-    # Only the cloud workflow is authorised to prune; it shares a single concurrency group.
-    if pointer(store)[1]!=etag:raise RuntimeError('Checkpoint changed; skip garbage collection')
-    for k in candidates:store.delete(k)
-    if candidates:print(f'Pruned {len(candidates)} unreachable objects older than 48 hours',flush=True)
+    cutoff=now-RETENTION
+    candidates=[(o['Key'],o['Size']) for o in store.listing() if o['Key'] not in live and o['LastModified']<=cutoff and (re.fullmatch(re.escape(PREFIX)+r'blobs/[a-f0-9]{64}',o['Key']) or re.fullmatch(re.escape(PREFIX)+r'manifests/[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}\.json',o['Key']))]
+    # Only the single-writer cloud workflow can GC. Never delete against a stale pointer.
+    current,actual_etag=pointer(store)
+    if current!=p or actual_etag!=etag:raise RuntimeError('Checkpoint changed; skip garbage collection')
+    for k,_ in candidates:store.delete(k)
+    if candidates:print(f'Pruned {len(candidates)} unreachable objects; reclaimed {sum(n for _,n in candidates)/1e6:.1f} MB',flush=True)
     return len(candidates)
 def checkpoint(store,paths,previous,etag,allow_gc=False):
     entries={};by_hash={}
@@ -199,6 +237,9 @@ def checkpoint(store,paths,previous,etag,allow_gc=False):
         entry={'sha256':h,'size':n};entries[rel]=entry;by_hash[h]=(path,entry)
     m={'schema':1,'created':dt.datetime.now(dt.timezone.utc).isoformat(),'files':entries}
     validate_manifest(m)
+    # Retire superseded references before GC; an unchanged run also cleans up.
+    if allow_gc:
+        previous,etag=expire_retired(store,previous,etag,dt.datetime.now(dt.timezone.utc))
     # If previous complete checkpoint is identical, do not create redundant generations.
     if previous and load_manifest(store,previous['refs'][0])['files']==entries:
         print('Checkpoint unchanged',flush=True)
@@ -220,7 +261,9 @@ def checkpoint(store,paths,previous,etag,allow_gc=False):
         if i%20==0 or i==len(missing):print(f'Uploaded {i}/{len(missing)} changed blobs',flush=True)
     body=canonical(m);ref={'id':dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:12],'sha256':sha_bytes(body)}
     store.put(manifest_key(ref),body,create=True)
-    p={'schema':1,'refs':[ref]+(previous['refs'][:2] if previous else [])}
+    refs=retained_refs([ref]+(previous['refs'] if previous else []),dt.datetime.now(dt.timezone.utc))
+    if len(refs)>MAX_REFS:raise ValueError('Too many checkpoints within the recovery window')
+    p={'schema':1,'refs':refs}
     store.put(POINTER,canonical(p),etag=etag,create=previous is None)
     print('Committed checkpoint',ref['id'],flush=True)
     if allow_gc:
@@ -268,7 +311,7 @@ def report(store,details=False):
         if details and 'private/cloud-diagnostics.txt' in m['files']:
             e=m['files']['private/cloud-diagnostics.txt'];q=Path(d)/'logs.txt';store.download(blob_key(e['sha256']),q,e);print(q.read_text(errors='replace'))
 def main():
-    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('command',choices=['seed','restore','save','report']);ap.add_argument('--project',type=Path,default=Path(__file__).resolve().parent);ap.add_argument('--state',type=Path);ap.add_argument('--prompt',action='store_true');ap.add_argument('--details',action='store_true');ap.add_argument('--gc',action='store_true',help='Prune only unreachable own blobs older than 48h; only in serialized cloud workflow')
+    ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('command',choices=['seed','restore','save','report']);ap.add_argument('--project',type=Path,default=Path(__file__).resolve().parent);ap.add_argument('--state',type=Path);ap.add_argument('--prompt',action='store_true');ap.add_argument('--details',action='store_true');ap.add_argument('--gc',action='store_true',help='Retire superseded checkpoints after 48h and prune unreachable managed blobs; only in serialized cloud workflow')
     a=ap.parse_args();project=a.project.expanduser().resolve();store=R2(get_credentials(a.prompt))
     if a.command=='seed':seed(store,project,(a.state or Path(os.environ.get('OBSERVATORY_STATE',str(project/'private')))).expanduser().resolve())
     elif a.command=='restore':restore(store,project)

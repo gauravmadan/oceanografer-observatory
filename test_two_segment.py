@@ -44,6 +44,14 @@ class TwoSegment(unittest.TestCase):
         self.assertEqual(choose(cfg,'argo-only'),['argo'])
         self.assertEqual(choose(cfg,'historical'),['rapid-release'])
         with self.assertRaises(ValueError):choose({'enabled':['gfs'],'approved_providers':[]},'argo-only')
+    def test_twice_daily_schedule_historical_only_monday_morning(self):
+        from cloud_run import choose
+        cfg={'enabled':['gfs','pulse','ocean-history'],'approved_providers':['rapid']}
+        monday=dt.date(2026,12,28)
+        self.assertIn('ocean-history',choose(cfg,'auto',monday,'0 6 * * *'))
+        self.assertIn('rapid-release',choose(cfg,'auto',monday,'0 6 * * *'))
+        self.assertEqual(choose(cfg,'auto',monday,'0 18 * * *'),['gfs','pulse'])
+        self.assertEqual(choose(cfg,'auto',monday+dt.timedelta(days=1),'0 6 * * *'),['gfs','pulse'])
     def test_gfs_index(self):
         d=dt.date(2026,12,27)
         idx=b'579:100:d=2026122700:TMP:surface:anl:\n580:200:d=2026122700:TMP:2 m above ground:anl:\n581:444:d=2026122700:RH:2 m above ground:anl:\n'

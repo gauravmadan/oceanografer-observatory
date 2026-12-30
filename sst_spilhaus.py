@@ -11,7 +11,7 @@ def main():
             day=dt.date.fromisoformat(str(d.time.values.ravel()[0])[:10])
         from spatial import map_sst
         z=map_sst(a.file,day)
-        map_field(z.where(abs(z)<30),'sst-spilhaus.png','Sea surface temperature anomaly | ocean perspective',f'NOAA OISST v2.1 • data {day} • 1991–2020 reference • cached analysis (may be preliminary)',np.linspace(-4,4,33),'RdBu_r','°C','spilhaus',reference_period='1991-2020')
+        map_field(z.where(abs(z)<30),'sst-spilhaus.png','Sea surface temperature anomaly | ocean perspective',f'NOAA OISST v2.1 • data {day} • 1991–2020 reference • cached analysis (may be preliminary)',np.linspace(-4,4,33),'RdBu_r','°C','spilhaus',reference_period='1991-2020',source='NOAA / NCEI OISST v2.1',observation_date=day)
     except Exception as e: status('spilhaus_sst',False,str(e)); raise
     else: status('spilhaus_sst',True,str(day))
 if __name__=='__main__': main()

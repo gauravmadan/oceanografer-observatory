@@ -5,7 +5,7 @@ import pandas as pd
 from common import DATA, today, status
 from ingest import observations
 from plotting import setup,publish
-from figure_style import standard_map,GOLD,BLUE,MISSING
+from figure_style import standard_map,GOLD,BLUE,MISSING,static_title,static_footer
 BOX=[-60,-10,45,65,0,2000]
 def chars(a):
     return np.asarray(a).astype('U').astype(str)
@@ -132,14 +132,17 @@ def run(end,days):
     prof=pd.DataFrame(profiles); n=len(prof)
     desc=f'Argo • SPNA box 45–65°N, 60–10°W • {start} to {end} UTC • {n} profiles'
     plt=setup(); import cartopy.crs as ccrs; import cartopy.feature as cf
-    f=plt.figure(figsize=(11,7)); ax=f.add_subplot(111,projection=ccrs.PlateCarree())
+    f=plt.figure(figsize=(11,7)); ax=f.add_axes([.12,.22,.76,.63],projection=ccrs.PlateCarree())
     ax.set_extent([-65,-5,42,68]); ax.set_facecolor(MISSING)
     standard_map(ax,ocean=True,scale='50m',grid=False)
     ax.gridlines(draw_labels=True,linewidth=.4,alpha=.35,linestyle=':')
     ax.scatter(prof.lon,prof.lat,s=16,c=BLUE,alpha=.85,zorder=7,transform=ccrs.PlateCarree())
-    ax.set_title('Argo profile locations | sampled ocean'); f.text(.1,.03,desc)
-    publish(f,'argo-locations.png')
-    f,axes=plt.subplots(1,3,figsize=(13,7),sharey=True,layout='constrained')
+    static_title(f,'Argo profile locations')
+    window=f'{start} to {end}'
+    static_footer(f,'Argo GDAC',window,extra=f'{n} QC profiles')
+    publish(f,'argo-locations.png',observation_date=end,caption=desc+' · Sample locations, not a gridded observing field.')
+    f,axes=plt.subplots(1,3,figsize=(13,7),sharey=True)
+    f.subplots_adjust(left=.105,right=.96,bottom=.20,top=.84,wspace=.13)
     for p,ct,s,sg in raw:
         for ax,z in zip(axes,[ct,s,sg]): ax.plot(z,p,alpha=.13,color=BLUE,linewidth=.55)
     grid=np.arange(10,2001,10)
@@ -150,16 +153,19 @@ def run(end,days):
         if enough.any(): med[enough]=np.nanmedian(stack[:,enough],axis=0)
         ax.plot(med,grid,color=GOLD,lw=2,label='Median (≥3 profiles)'); ax.set_xlabel(label); ax.grid(alpha=.16)
     axes[0].invert_yaxis(); axes[0].set_ylabel('Pressure (dbar)'); axes[0].legend(loc='best')
-    f.suptitle('Vertical structure | individual profiles and profile median\n'+desc)
-    publish(f,'argo-profiles.png')
-    f,ax=plt.subplots(figsize=(9,7),layout='constrained')
+    static_title(f,'Argo vertical profiles')
+    static_footer(f,'Argo GDAC',window,extra=f'{n} QC profiles')
+    publish(f,'argo-profiles.png',observation_date=end,caption=desc+' · Individual profiles and profile median; at least three contributing profiles per level.')
+    f,ax=plt.subplots(figsize=(9,7))
+    f.subplots_adjust(left=.135,right=.945,bottom=.20,top=.84)
     for p,ct,s,sg in raw: ax.scatter(s,ct,c=p,cmap='viridis_r',vmin=0,vmax=2000,s=3,alpha=.35)
     import matplotlib.cm as cm
     sm=cm.ScalarMappable(norm=plt.Normalize(0,2000),cmap='viridis_r')
     f.colorbar(sm,ax=ax,label='Pressure (dbar)')
-    ax.set(xlabel='Practical salinity',ylabel='Conservative temperature (°C)',title='Temperature–salinity | observed profiles')
-    ax.grid(alpha=.15); f.suptitle(desc)
-    publish(f,'argo-ts.png')
+    ax.set(xlabel='Practical salinity',ylabel='Conservative temperature (°C)')
+    ax.grid(alpha=.15);static_title(f,'Argo temperature–salinity')
+    static_footer(f,'Argo GDAC',window,extra=f'{n} QC profiles')
+    publish(f,'argo-ts.png',observation_date=end,caption=desc+' · Observed temperature and salinity, coloured by pressure.')
     rows=[('argo_spna_profile_count',end,n,'rolling window end: '+str(start),source)]
     for k in ['ct100','ct500','ct1000','sp100','sp500','sp1000','mld']:
         values=prof[k].dropna()

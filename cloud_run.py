@@ -40,7 +40,7 @@ def run(label,argv,timeout):
         print(redact(raw[-6000:]),flush=True)
     print(f'{label}: '+('OK' if rc==0 else f'FAILED (exit {rc})')+f' ({time.monotonic()-started:.0f}s)',flush=True)
     return rc
-def choose(cfg,mode,day=None):
+def choose(cfg,mode,day=None,schedule=None):
     enabled=list(dict.fromkeys(cfg['enabled']+(['rapid-release'] if 'rapid' in cfg['approved_providers'] else [])))
     day=day or dt.datetime.now(dt.timezone.utc).date()
     if mode in ('validate','publish-only'):return []
@@ -49,7 +49,7 @@ def choose(cfg,mode,day=None):
         return ['argo']
     if mode=='operational':enabled=[x for x in enabled if x not in HISTORY]
     elif mode=='historical':enabled=[x for x in enabled if x in HISTORY]
-    elif mode=='auto' and day.weekday()!=0:enabled=[x for x in enabled if x not in HISTORY]
+    elif mode=='auto' and (day.weekday()!=0 or (schedule if schedule is not None else os.environ.get('OBSERVATORY_SCHEDULE'))=='0 18 * * *'):enabled=[x for x in enabled if x not in HISTORY]
     return sorted(enabled,key=lambda x:ORDER.get(x,999))
 def validate(website):
     cfg=config(ROOT/'config.json')
@@ -85,6 +85,8 @@ def main():
     # Critical one-time migration. A failure here prevents any checkpoint or site write.
     if run('Standardize 1991–2020 reference',[sys.executable,'migrate_reference.py'],50*60):raise RuntimeError('Reference migration failed; existing checkpoint/site retained')
     if run('Rebuild reference-dependent maps',[sys.executable,'reference_maps.py'],25*60):raise RuntimeError('Reference map migration failed; existing checkpoint/site retained')
+    if 'rapid' in cfg['approved_providers']:
+        if run('Refresh cached RAPID figure layout',[sys.executable,'-c','from rapid_transports import refresh_layout; refresh_layout()'],10*60):fail.append('rapid-figure-layout')
     jobs=choose(cfg,a.mode);deadline=time.monotonic()+3.5*3600
     for job in jobs:
         left=int(deadline-time.monotonic())

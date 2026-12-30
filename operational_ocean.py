@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from common import DATA,MAPS,atomic,conn,status,store_rows,today
 from operational_catalog import DEPTHS,SECTION_LATITUDES,OCEAN_URL,TS
-from figure_style import STYLE,BG,FG,MUTED,MISSING,setup,standard_map,thermal
+from figure_style import STYLE,LAYOUT,BG,FG,MUTED,MISSING,setup,standard_map,thermal,static_title,static_footer
 TID='cmems_mod_glo_phy-thetao_anfc_0.083deg_P1D-m'
 SID='cmems_mod_glo_phy-so_anfc_0.083deg_P1D-m'
 GLORYS='cmems_mod_glo_phy_my_0.083deg_P1M-m'
@@ -136,7 +136,7 @@ def current_map(name,day,digest):
     p=MAPS/name
     try:
         info=json.loads(p.with_suffix('.png.json').read_text())
-        return info.get('date')==str(day) and info.get('input_sha256')==digest and info.get('sha256')==hashlib.sha256(p.read_bytes()).hexdigest()
+        return info.get('date')==str(day) and info.get('layout')==LAYOUT and info.get('input_sha256')==digest and info.get('sha256')==hashlib.sha256(p.read_bytes()).hexdigest()
     except (OSError,ValueError):return False
 def previous_newer(name,day):
     try:return json.loads((MAPS/name).with_suffix('.png.json').read_text()).get('date','')>str(day)
@@ -144,7 +144,7 @@ def previous_newer(name,day):
 def figure_save(f,name,day,caption,digest):
     from spatial import atomic_figure
     p=MAPS/name;atomic_figure(f,p)
-    atomic(p.with_suffix('.png.json'),json.dumps({'style':STYLE,'date':str(day),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'caption':caption,'input_sha256':digest}).encode())
+    atomic(p.with_suffix('.png.json'),json.dumps({'style':STYLE,'layout':LAYOUT,'date':str(day),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'caption':caption,'input_sha256':digest}).encode())
 def depth_panels(a,field,day,departure=False):
     import cartopy.crs as ccrs
     from matplotlib.colors import BoundaryNorm
@@ -158,11 +158,10 @@ def depth_panels(a,field,day,departure=False):
     unit='°C' if field=='thetao' else '1'
     subtitle='Past valid-time operational model · not observations; recent data provisional.'
     if departure:subtitle+=' Unadjusted departure from GLORYS 1993–2020 calendar-month mean.'
-    f.text(.055,.975,'Subpolar North Atlantic · '+param+(' departure' if departure else ''),fontsize=22,weight='bold',va='top')
-    f.text(.055,.925,f'{day} | '+subtitle,color=MUTED,fontsize=10,va='top',wrap=True)
+    static_title(f,'Subpolar North Atlantic · '+param+(' departure' if departure else ''),points=22)
     for i,z in enumerate(DEPTHS):
-        x=.055+(i%3)*.31;y=.52-(i//3)*.40
-        ax=f.add_axes([x,y,.285,.30],projection=ccrs.PlateCarree(),facecolor=MISSING);ax.set_extent([-60,-10,45,65],crs=ccrs.PlateCarree())
+        x=.055+(i%3)*.31;y=.52-(i//3)*.33
+        ax=f.add_axes([x,y,.285,.27],projection=ccrs.PlateCarree(),facecolor=MISSING);ax.set_extent([-60,-10,45,65],crs=ccrs.PlateCarree())
         fielda=a.sel(level=z) if 'level' in a.dims else at_depth(a,z)
         if int(fielda.notnull().sum())<3:raise ValueError(f'Insufficient data for {z} m map')
         if departure:lev=np.linspace(-3,3,25) if field=='thetao' else np.linspace(-.8,.8,25);cmap=thermal()
@@ -170,15 +169,15 @@ def depth_panels(a,field,day,departure=False):
         im=ax.contourf(fielda.lon,fielda.lat,fielda,levels=lev,cmap=cmap,extend='both',transform=ccrs.PlateCarree())
         standard_map(ax,ocean=True,scale='50m');ax.set_title('Surface (native)' if z==0 else f'{z} m',fontsize=12)
         cb=f.colorbar(im,cax=f.add_axes([x+.025,y-.035,.235,.017]),orientation='horizontal',extend='both');cb.ax.tick_params(labelsize=8);cb.set_label(unit,fontsize=9)
-    f.text(.055,.028,'Copernicus Marine operational model · wet cells only; grey land. '+('GLORYS monthly reference; source/model differences are included.' if departure else ''),color=MUTED,fontsize=9)
-    figure_save(f,name,day,subtitle,digest)
+    static_footer(f,'Copernicus Marine operational model',day,reference='GLORYS 1993–2020' if departure else None)
+    figure_save(f,name,day,subtitle+' Wet cells only; grey land.'+(' Source/model differences are included.' if departure else ''),digest)
 def section(lat,day,regional=None):
     name=f'op-section-{str(lat).replace(".","p")}.png'
     # Float identifiers in catalogue use 50 and 60, not 50.0 / 60.0.
     if previous_newer(name,day):return
     try:
         p=MAPS/name;meta=json.loads(p.with_suffix('.png.json').read_text())
-        if meta.get('date')==str(day) and meta.get('sha256')==hashlib.sha256(p.read_bytes()).hexdigest():return
+        if meta.get('date')==str(day) and meta.get('layout')==LAYOUT and meta.get('sha256')==hashlib.sha256(p.read_bytes()).hexdigest():return
     except (OSError,ValueError):pass
     if regional is not None and BOX[2]<=lat<=BOX[3]:
         t,s=regional
@@ -191,10 +190,12 @@ def section(lat,day,regional=None):
     il=int(np.argmin(abs(t.lat.values-lat)));actual=float(t.lat[il])
     if abs(actual-lat)>.05:raise ValueError('Section latitude not covered')
     t=t.isel(lat=il);s=s.isel(lat=il);digest=digest_fields(t,s)
-    plt=setup();f,axs=plt.subplots(2,1,figsize=(12,8),sharex=True,constrained_layout=True)
+    plt=setup();f,axs=plt.subplots(2,1,figsize=(12,8),sharex=True)
+    f.subplots_adjust(left=.105,right=.95,bottom=.19,top=.84,hspace=.37)
     for ax,z,title,lev,cmap,unit in [(axs[0],t,'Potential temperature',np.arange(-2,26,1),'turbo','°C'),(axs[1],s,'Practical salinity',np.linspace(31,37,25),'viridis','1')]:
         ax.set_facecolor(MISSING);im=ax.contourf(z.lon,z.depth,z,levels=lev,cmap=cmap,extend='both');ax.set_ylim(2000,0);ax.set_ylabel('Depth (m)');ax.set_title(title);f.colorbar(im,ax=ax,label=unit,pad=.02)
-    axs[-1].set_xlabel('Longitude (°E)');f.suptitle(f'Atlantic section at {actual:.3f}°N (60–10°W) | {day} | operational model',fontsize=17)
+    axs[-1].set_xlabel('Longitude (°E)');static_title(f,f'Atlantic section at {actual:.3f}°N (60–10°W)')
+    static_footer(f,'Copernicus Marine operational model',day)
     figure_save(f,name,day,f'Native latitude {actual:.3f}°N; 60–10°W; 0–2000 m. '+TS,digest)
 def collected():
     with conn() as c:

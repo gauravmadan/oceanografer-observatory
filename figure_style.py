@@ -2,6 +2,7 @@
 import numpy as np
 from pathlib import Path
 STYLE='oceanografer-figures-r2'
+LAYOUT='montserrat-footer-v2'  # Presentation only; historical valid maps remain eligible.
 BG='#101214'
 FG='#f4f3f0'
 MUTED='#b6bbc0'
@@ -152,3 +153,20 @@ def publication_footer(fig,entries,xleft=.105,xright=.96,y=.075,max_height=.115)
     else:raise ValueError('Publication footer text exceeds reserved band')
     left.set_gid('oceanografer-provenance');fig.add_artist(left)
     return left,mark
+
+
+def static_title(fig,title,x=.055,right=.945,y=.95,points=20):
+    """One concise title, wrapped against the actual figure width."""
+    text=wrap_pixels(fig,title,points,'bold',width=right-x)
+    for size in (points,points-2,points-4):
+        text=wrap_pixels(fig,title,size,'bold',width=right-x)
+        if '\n' not in text or size==points-4:break
+    return fig.text(x,y,text,fontsize=size,weight='bold',ha='left',va='top',linespacing=1.05)
+
+def static_footer(fig,source,period,reference=None,extra=None,xleft=.055,xright=.945,y=.065,max_height=.10):
+    """Minimal standalone provenance, with longer explanations in the caption."""
+    entries=[('DATA: '+source,9.5,FG,'normal'),
+             ('PERIOD: '+str(period),9,MUTED,'normal')]
+    if reference:entries.append(('REFERENCE: '+reference,8.8,MUTED,'normal'))
+    if extra:entries.append((extra,8.8,MUTED,'normal'))
+    return publication_footer(fig,entries,xleft,xright,y,max_height)

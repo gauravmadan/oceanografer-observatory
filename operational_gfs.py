@@ -3,7 +3,7 @@ import argparse,datetime as dt, hashlib,json,re,tempfile,urllib.request,urllib.e
 from pathlib import Path
 import numpy as np
 from common import DATA,MAPS,UTC,atomic,conn,status,store_rows,today
-from figure_style import setup,BG,FG,MUTED,thermal,standard_map
+from figure_style import setup,BG,FG,MUTED,thermal,standard_map,LAYOUT,static_title,static_footer
 from operational_catalog import GFS_URL
 from spatial import normal_grid,setup_ax,PROJECTIONS,LABELS,atomic_figure,validate_day_climatology,daily_request,retrieve_cds,t2m
 BASE='https://noaa-gfs-bdp-pds.s3.amazonaws.com'
@@ -101,7 +101,7 @@ def rendered(kind,day,digest):
         p=MAPS/f'{kind}-{proj}.png'
         try:
             meta=json.loads(p.with_suffix('.png.json').read_text())
-            if meta['date']!=str(day) or meta.get('input_sha256')!=digest or meta['sha256']!=hashlib.sha256(p.read_bytes()).hexdigest():return False
+            if meta['date']!=str(day) or meta.get('layout')!=LAYOUT or meta.get('input_sha256')!=digest or meta['sha256']!=hashlib.sha256(p.read_bytes()).hexdigest():return False
         except (OSError,ValueError,KeyError):return False
     return True
 def draw(a,kind,day):
@@ -110,7 +110,7 @@ def draw(a,kind,day):
     from matplotlib.colors import BoundaryNorm
     from matplotlib.cm import ScalarMappable
     from figure_style import STYLE
-    digest=hashlib.sha256(b'layout-2'+np.ascontiguousarray(a.values).tobytes()).hexdigest()
+    digest=hashlib.sha256(LAYOUT.encode()+np.ascontiguousarray(a.values).tobytes()).hexdigest()
     if rendered(kind,day,digest):return
     departure=kind=='gfs-departure'
     title='2 m temperature departure · GFS / ERA5' if departure else '2 m temperature · GFS analysis'
@@ -128,12 +128,12 @@ def draw(a,kind,day):
         z=a.isel(lat=slice(None,None,2),lon=slice(None,None,2));v,x=add_cyclic_point(z.values,coord=z.lon)
         ax.contourf(x,z.lat,v,levels=lev,norm=norm,cmap=cmap,extend='both',transform=ccrs.PlateCarree())
         standard_map(ax,ocean=False)
-        f.text(.055,.965,title,fontsize=20,weight='bold',va='top');f.text(.055,.905,f'{day} | {LABELS[proj]}',color=MUTED,fontsize=11,va='top')
-        cb=f.colorbar(ScalarMappable(norm=norm,cmap=cmap),cax=f.add_axes([.19,.125,.62,.020]),orientation='horizontal',extend='both');cb.ax.tick_params(labelsize=9);f.text(.83,.133,'°C',fontsize=10,va='center')
-        from textwrap import fill
-        f.text(.055,.065,fill(caption,105 if proj not in ('arctic','antarctic') else 77),fontsize=8.2,color=MUTED,va='top');f.text(.055,.015,'NOAA NCEP GFS · C3S ERA5 reference where indicated',fontsize=8,color=MUTED)
+        static_title(f,title)
+        cb=f.colorbar(ScalarMappable(norm=norm,cmap=cmap),cax=f.add_axes([.19,.16,.62,.022]),orientation='horizontal',extend='both');cb.ax.tick_params(labelsize=9);f.text(.83,.171,'°C',fontsize=10,va='center')
+        static_footer(f,'NOAA NCEP GFS' + (' / C3S ERA5' if departure else ''),day,
+                      reference='1991–2020' if departure else None,extra=LABELS[proj],y=.055,max_height=.095)
         atomic_figure(f,p)
-        atomic(p.with_suffix('.png.json'),json.dumps({'style':STYLE,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'date':str(day),'caption':caption,'input_sha256':digest}).encode())
+        atomic(p.with_suffix('.png.json'),json.dumps({'style':STYLE,'layout':LAYOUT,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'date':str(day),'caption':caption,'input_sha256':digest}).encode())
 def departure(day,z):
     try:
         import xarray as xr

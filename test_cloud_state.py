@@ -57,6 +57,58 @@ class Tests(unittest.TestCase):
         q=s.blob_key('b'*64);self.store.objects[q]=(b'y',dt.datetime.now(dt.timezone.utc));self.assertEqual(s.prune(self.store,p,etag),1)
         self.assertNotIn(orphan,self.store.objects);self.assertIn(outside,self.store.objects);self.assertIn(q,self.store.objects)
         s.load_manifest(self.store,p['refs'][0])
+    def test_replaced_png_survives_48_hours_then_is_pruned(self):
+        now=dt.datetime(2026,12,30,18,tzinfo=dt.timezone.utc)
+        # A long-lived PNG (uploaded weeks ago) is only retired when replaced.
+        p=s.seed(self.store,self.project,self.state)
+        old_manifest=s.load_manifest(self.store,p['refs'][0])
+        pngs=[]
+        base=now-dt.timedelta(days=30)
+        for i in range(6):
+            content=f'fixture-png-{i}'.encode()
+            blob=s.blob_key(s.sha_bytes(content))
+            self.store.objects[blob]=(content,base)
+            pngs.append(blob)
+        # Six generations at 12-hour spacing: current and last four
+        # replacements (exactly 48h-old retirement is eligible).
+        refs=[]
+        for i in range(6):
+            t=now-dt.timedelta(hours=12*i)
+            files=dict(old_manifest['files'])
+            h=pngs[i].split('/')[-1]
+            files['private/maps/ice-arctic.png']={'sha256':h,'size':len(self.store.objects[pngs[i]][0])}
+            body=s.canonical({'schema':1,'created':t.isoformat(),'files':files})
+            ref={'id':t.strftime('%Y%m%dT%H%M%SZ')+'-'+f'{i:012x}','sha256':s.sha_bytes(body)}
+            self.store.objects[s.manifest_key(ref)]=(body,t)
+            refs.append(ref)
+        p={'schema':1,'refs':refs}
+        self.store.put(s.POINTER,s.canonical(p))
+        _,etag=s.pointer(self.store)
+        # At 18 UTC, the fourth-oldest generation was just retired 36h ago,
+        # the fifth-oldest 48h ago. Shared data always stays live.
+        kept,tag=s.expire_retired(self.store,p,etag,now)
+        self.assertEqual(kept['refs'],refs[:5])
+        s.prune(self.store,kept,tag,now)
+        self.assertTrue(all(k in self.store.objects for k in pngs[:5]))
+        self.assertNotIn(pngs[5],self.store.objects)
+        self.assertIsNotNone(s.load_manifest(self.store,kept['refs'][0]))
+        # With no new data, the cleanup still retires the now-expired refs;
+        # the current image and every scientific file in the current manifest remain.
+        late=now+dt.timedelta(hours=48)
+        kept,tag=s.expire_retired(self.store,kept,tag,late)
+        self.assertEqual(kept['refs'],refs[:1])
+        s.prune(self.store,kept,tag,late)
+        self.assertIn(pngs[0],self.store.objects)
+        self.assertFalse(any(k in self.store.objects for k in pngs[1:]))
+        self.assertTrue(all(s.blob_key(e['sha256']) in self.store.objects for e in old_manifest['files'].values()))
+
+    def test_stale_pointer_never_prunes(self):
+        p=s.seed(self.store,self.project,self.state);_,tag=s.pointer(self.store)
+        old=dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=7)
+        orphan=s.blob_key('c'*64);self.store.objects[orphan]=(b'x',old)
+        with self.assertRaises(RuntimeError):s.prune(self.store,p,'stale-etag')
+        self.assertIn(orphan,self.store.objects)
+
     def test_reject_paths(self):
         for rel in ['../config.json','private/cache/../a.nc','/private/cache/a.nc','private/cache/.env','private/cache/cds-api-key.txt','private/other.nc']:
             self.assertFalse(s.valid_rel(rel),rel)

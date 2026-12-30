@@ -11,6 +11,16 @@ fixture.series.push({id:'rapid_mht_pw',title:'Heat transport',unit:'PW',section:
 fixture.series.push({id:'op_spna_thetao_500m',title:'Operational temperature',unit:'°C',section:'ocean',source:'Fixture',definition:'Model',points:[['2025-01-01',8]]},{id:'glorys_spna_sss_monthly',title:'GLORYS historical salinity',unit:'1',section:'ocean',source:'Fixture',definition:'Monthly',points:[['2020-01-01',35]]});
 vm.runInContext(fs.readFileSync('observatory/app.js','utf8'),context);
 setTimeout(()=>{for(const tab of buttons.map(b=>b.dataset.tab)){vm.runInContext('go('+JSON.stringify(tab)+')',context);assert(content.children.length>0)}const walk=e=>[e,...e.children.flatMap(walk)];vm.runInContext('go("circulation")',context);assert(walk(content).some(e=>e.tag==='input'&&e.type==='checkbox'&&e.checked===false));assert(walk(content).some(e=>e.textContent==='Annual mean'));assert(!walk(content).some(e=>String(e.textContent).includes('12-month running mean')));vm.runInContext('go("live-ocean")',context);assert(!walk(content).some(e=>e.tag==='canvas'));assert(walk(content).some(e=>e.textContent==='Sparse SLA'));assert(walk(content).some(e=>e.textContent==='Operational temperature'));assert(!walk(content).some(e=>e.textContent==='GLORYS historical salinity'));vm.runInContext('go("ocean")',context);assert(walk(content).some(e=>e.textContent==='GLORYS historical salinity'));assert(!walk(content).some(e=>e.textContent==='Operational temperature'));vm.runInContext('go("india")',context);assert.equal(vm.runInContext('active',context),'overview');assert(!content.children.some(e=>e.tag==='iframe'));assert(!fs.readFileSync('observatory/index.html','utf8').includes('data-tab="india"'));const series=fixture.series.find(s=>s.id==='rapid_mht_pw');
+ context.cardSeries={...series,last_success:'2026-12-29T18:00:00Z',quality:'Preliminary',cadence_note:'Long explanatory cadence',update_state:'check_failed'};
+ const summary=vm.runInContext('card(cardSeries)',context);
+ const metadata=summary.children.filter(e=>e.className==='meta');
+ assert.equal(metadata.length,3);
+ assert.equal(metadata[0].textContent,'Period: 2006-03-01');
+ assert.equal(metadata[1].textContent,'Last validated: 2026-12-29');
+ assert.equal(metadata[2].textContent,'Source: Fixture');
+ assert(!walk(summary).some(e=>String(e.textContent).includes('Long explanatory cadence')));
+ const pending=vm.runInContext('card(null,["Pending","Sv","RAPID"])',context);
+ assert.deepEqual(pending.children.filter(e=>e.className==='meta').map(e=>e.textContent),['Period: Not available','Last validated: Not available','Source: RAPID']);
  context.checkSeries=series;
  context.observed=[];
  vm.runInContext('plot=(...args)=>observed.push(args)',context);

@@ -86,13 +86,15 @@ def map_entry(name,spec,approved,site=SITE,private=PRIVATE_MAPS):
     observed=str(observed)[:10] if observed else None
     dest=site/'maps'/f'{path.stem}-{digest[:12]}.png'
     atomic(dest,b)
-    caption=''
+    caption=str(raw.get('caption') or '')
     if name.startswith('ice-'):
         caption='Polar stereographic; grey land; concentration 0–100%; gold 15% contour where present.'
         if raw.get('ice_blue_background'):caption+=' Blue includes open water and unobserved ocean; missing cells are not assigned zero.'
-    elif name.startswith(('air-','sst-')):caption=str(raw.get('subtitle','')) or ('Daily OISST SST minus NOAA PSL 1991–2020 calendar-day climatology' if name.startswith('sst-') else '')
-    elif name.startswith('sla-'):caption='Native DUACS 1993–2012 sea level reference; not a 1991–2020 climate anomaly.'
-    elif name=='geostrophic-eke.png':caption='Native DUACS velocity anomalies; kinetic energy, not a climate anomaly.'
+        extra=' · '.join(x for x in [str(raw.get('subtitle','')),str(raw.get('source',''))] if x)
+        if extra:caption+=' '+extra
+    elif name.startswith(('air-','sst-')):caption=caption or ' · '.join(x for x in [str(raw.get('subtitle','')),str(raw.get('source',''))] if x) or ('Daily OISST SST minus NOAA PSL 1991–2020 calendar-day climatology' if name.startswith('sst-') else '')
+    elif name.startswith('sla-'):caption='Native DUACS 1993–2012 sea level reference; not a 1991–2020 climate anomaly. '+caption
+    elif name=='geostrophic-eke.png':caption='Native DUACS velocity anomalies; kinetic energy, not a climate anomaly. '+caption
     elif name.startswith('rapid-stream-'):caption=f'Native monthly streamfunction (Sv), record-mean profile at right; release {raw.get("release","")}; DOI {raw.get("doi","")}. Grey indicates missing values.'
     elif name.startswith(('gfs-','op-','ostia-')):caption=str(raw.get('caption',''))
     return dict(segments=map_segments(name,section),file='maps/'+dest.name,title=title,section=section,source=source,observation_date=observed,kind='polar' if name.startswith('ice-') else 'map',caption=caption,reference_period=PERIOD if name.startswith(('air-','sst-','gfs-departure-')) else '1993-2012' if name.startswith('sla-') else '1993-2020' if name.startswith('op-') and '-departure' in name else None)

@@ -8,7 +8,8 @@ on:
         default: validate
         options: [validate, operational, historical, full, publish-only, argo-only]
   schedule:
-    - cron: '23 13 * * *'
+    - cron: '0 6 * * *'
+    - cron: '0 18 * * *'
 permissions:
   contents: read
 concurrency:
@@ -26,6 +27,7 @@ jobs:
       MPLBACKEND: Agg
       PYTHONUNBUFFERED: "1"
       MODE: ${{ github.event_name == 'schedule' && 'auto' || inputs.mode }}
+      OBSERVATORY_SCHEDULE: ${{ github.event.schedule || '' }}
       R2_BUCKET: oceanografer-observatory
     steps:
       - uses: actions/checkout@v6
@@ -46,6 +48,7 @@ jobs:
       - name: Test checkpoint logic and the scientific collectors without live data
         run: |
           python test_reference_period.py
+          python test_static_layout.py
           python test_cloud_state.py
           python test_two_segment.py
           node test_upgrade_frontend.js

@@ -2,7 +2,7 @@
 import argparse, datetime as dt, json, pathlib, tempfile, zipfile, urllib.error, hashlib, shutil
 import numpy as np
 from common import *
-from figure_style import STYLE,BG,FG,MUTED,LAND,COAST,MISSING,OCEAN,GOLD,setup,thermal,ice_cmap,standard_map,polar_extent
+from figure_style import STYLE,LAYOUT,BG,FG,MUTED,LAND,COAST,MISSING,OCEAN,GOLD,setup,thermal,ice_cmap,standard_map,polar_extent,static_title,static_footer
 OISST='https://www.ncei.noaa.gov/data/sea-surface-temperature-optimum-interpolation/v2.1/access/avhrr'
 NSIDC='https://noaadata.apps.nsidc.org/NOAA/G10016_V4'
 PROJECTIONS=('robinson','atlantic','pacific','arctic','antarctic')
@@ -46,7 +46,7 @@ def map_current(kind,day,digest):
     try:
         meta=json.loads((MAPS/f'{kind}.json').read_text())
         names=ICE_PROJECTIONS if kind=='ice' else PROJECTIONS
-        return meta['date']==str(day) and (kind!='sst' or meta.get('reference_period')=='1991-2020') and meta['style']==STYLE and meta.get('input_sha256')==digest and all(
+        return meta['date']==str(day) and (kind!='sst' or meta.get('reference_period')=='1991-2020') and meta['style']==STYLE and meta.get('layout')==LAYOUT and meta.get('input_sha256')==digest and all(
             fingerprint(MAPS/f'{kind}-{name}.png')==meta['sha256'][f'{kind}-{name}.png'] for name in names)
     except (OSError,KeyError,ValueError):return False
 
@@ -98,7 +98,7 @@ def projection(name):
             'arctic':lambda:ccrs.NorthPolarStereo(central_longitude=-45,true_scale_latitude=70),
             'antarctic':lambda:ccrs.SouthPolarStereo(central_longitude=0,true_scale_latitude=-70)}[name]()
 def setup_ax(fig,name,kind=None):
-    ax=fig.add_axes([.07,.18,.86,.68],projection=projection(name),facecolor=OCEAN if kind=="ice" else MISSING)
+    ax=fig.add_axes([.07,.235,.86,.625],projection=projection(name),facecolor=OCEAN if kind=="ice" else MISSING)
     if name in ICE_PROJECTIONS:polar_extent(ax,'north' if name=='arctic' else 'south',45)
     else:ax.set_global()
     return ax
@@ -135,7 +135,7 @@ def render(kind,fields,day,subtitle,source):
         for png in stage.glob('*.png'): png.replace(MAPS/png.name)
     import hashlib
     checksums={f'{kind}-{name}.png':hashlib.sha256((MAPS/f'{kind}-{name}.png').read_bytes()).hexdigest() for name in (ICE_PROJECTIONS if kind=='ice' else PROJECTIONS)}
-    meta={'sha256':checksums,'date':str(day),'title':title,'subtitle':subtitle,'source':source,'generated_utc':dt.datetime.now(UTC).isoformat(),'style':STYLE,'ice_blue_background':kind=='ice','reference_period':'1991-2020' if kind in ('air','sst') else None}
+    meta={'sha256':checksums,'date':str(day),'title':title,'subtitle':subtitle,'source':source,'generated_utc':dt.datetime.now(UTC).isoformat(),'style':STYLE,'layout':LAYOUT,'ice_blue_background':kind=='ice','reference_period':'1991-2020' if kind in ('air','sst') else None}
     atomic(MAPS/f'{kind}.json',json.dumps(meta,indent=2).encode())
 
 def _render_projections(kind,fields,day,subtitle,source,title,units,bounds,cmap,norm,stage):
@@ -162,16 +162,16 @@ def _render_projections(kind,fields,day,subtitle,source,title,units,bounds,cmap,
             ax.contourf(lons,a.lat.values,vals,levels=bounds,transform=ccrs.PlateCarree(),cmap=cmap,norm=norm,extend='both',zorder=2)
         standard_map(ax,ocean=kind!='air',scale='110m')
         head=('Arctic' if name=='arctic' else 'Antarctic')+' sea ice concentration' if kind=='ice' else title
-        fig.text(.055,.955,head,color=FG,fontsize=20,weight='bold',va='top')
-        fig.text(.055,.908,f'{day}  |  {LABELS[name]}',color=MUTED,fontsize=12,va='top')
-        cax=fig.add_axes([.19,.115,.62,.022])
+        static_title(fig,head)
+        cax=fig.add_axes([.19,.16,.62,.022])
         cb=fig.colorbar(ScalarMappable(norm=norm,cmap=cmap),cax=cax,orientation='horizontal',extend='both' if kind!='ice' else 'neither')
         if kind=='ice':cb.set_ticks([0,20,40,60,80,100])
         cb.ax.tick_params(colors=FG,labelsize=10,length=3);cb.outline.set_edgecolor('#8d9397')
         cb.set_label(units,color=FG,labelpad=2)
-        fig.text(.055,.055,subtitle,color=MUTED,fontsize=9,va='top',wrap=True)
-        if kind=='ice':fig.text(.055,.036,'Grey land  ·  blue = open water or unobserved ocean  ·  gold = 15% contour',color=MUTED,fontsize=8,va='top')
-        fig.text(.055,.014,source,color=MUTED,fontsize=8,va='bottom')
+        # Detailed resolution, quality and ice-mask semantics remain in the web caption.
+        provider={'ice':'NOAA / NSIDC G10016 v4','sst':'NOAA / NCEI OISST v2.1','air':'C3S / ECMWF ERA5'}[kind]
+        static_footer(fig,provider,day,reference='1991–2020' if kind!='ice' else None,
+                      extra=LABELS[name],y=.055,max_height=.095)
         atomic_figure(fig,stage/f'{kind}-{name}.png')
 def current_sst():
     def dl(day):

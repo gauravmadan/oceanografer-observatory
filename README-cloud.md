@@ -158,10 +158,10 @@ create `CLOUD_PUBLISH` = `true`. Run workflow mode **publish-only**, verify
 the successful Git commit and live https://oceanografer.com/observatory/, then
 create `CLOUD_ACTIVE` = `true` to turn on scheduled runs.
 
-The scheduler runs daily at 13:23 UTC (08:23 in Toronto winter, 13:23 UK winter).
-Routine operational and enabled climate source collectors run daily; their
-existing cache/conditional-fetch logic is preserved. The heavier RAPID release
-check and ocean-history jobs run on Monday UTC. All jobs can be run manually.
+The scheduler checks for updates twice daily at 06:00 and 18:00 UTC.
+Routine operational and enabled climate source collectors use the existing
+cache/conditional-fetch logic; the heavier RAPID release check and ocean-history
+jobs run on Monday at 06:00 UTC only. All jobs can be run manually.
 A dedicated runner concurrency group and conditional checkpoint writes prevent
 overlapping cloud writers. The existing guarded publisher only changes managed
 Observatory paths and will reject a dirty website checkout or archive regression.
@@ -179,9 +179,14 @@ Do not leave both cloud and Mac publishers enabled.
   changed content-addressed blobs are uploaded. External providers are still
   queried according to each collector's existing freshness logic, not blindly
   refetched as a full historical archive. Not every upstream supports ETags.
-- Current and previous two checkpoint manifests are retained. Cloud-only cleanup
-  removes only unreferenced managed objects older than 48 hours. The 8 GB safety
-  threshold applies to this checkpoint namespace, not account-level charges.
+- The current checkpoint and every checkpoint superseded within the past 48
+  hours are retained. Cloud-only cleanup retires older checkpoints and removes
+  managed objects only when they are unreferenced by all retained checkpoints
+  and at least 48 hours old. Replacement age, not the original image upload
+  age, determines the rollback window. Current files, including scientific
+  archives and shared blobs, are never deleted. Cleanup runs even when nothing
+  changes; the log records reclaimed storage. The 8 GB safety threshold
+  applies to this checkpoint namespace, not account-level charges.
   Large growing caches can make a checkpoint fail instead of exceeding the
   threshold. Review stored usage and take action before adjusting the limit.
 - Existing manually downloaded RAPID data stays in R2. Newly advertised releases
@@ -236,7 +241,7 @@ are preserved in one SQLite transaction with an idempotent migration marker.
 The cached SST maps are regenerated using the original dated SST grids.
 Any failed migration or snapshot reference check stops checkpoint and site
 writes. Figures show native time series without annual-mean overlays; the
-interactive checkbox is still optional and off by default. The interactive plots retain the website typography. Static publication plots and newly generated maps use bundled Montserrat Regular and Bold (version 9.000, subset from the supplied OTF fonts, under the SIL Open Font License in fonts/OFL-Montserrat.txt). The publication chart footer uses tightly stacked, left-aligned data and source metadata, balanced against the enlarged website IBM Plex Mono wordmark and its amber punctuation. Both footer boxes are vertically centred against one another. Existing cached spatial products are retained until their collectors generate replacement figures.
+interactive checkbox is still optional and off by default. The interactive plots retain the website typography. Static publication plots and newly generated maps use bundled Montserrat Regular and Bold (version 9.000, subset from the supplied OTF fonts, under the SIL Open Font License in fonts/OFL-Montserrat.txt). The publication chart footer uses tightly stacked, left-aligned data and source metadata, balanced against the enlarged website IBM Plex Mono wordmark and its amber punctuation. Both footer boxes are vertically centred against one another. The same footer layout is used on static maps and sections, with a minimal title and longer scientific context in website captions. Existing cached spatial products stay valid until their collectors regenerate the layout from the same or a newer observation date. RAPID streamfunctions can be restyled from the cached validated release without fetching new data. The summary cards show Period, Last validated and Source only.
 
 **Read-only validation on the staging branch** (restore checkpoint and run
 migration in the temporary GitHub runner, without saving or publishing):
@@ -246,6 +251,6 @@ migration in the temporary GitHub runner, without saving or publishing):
 
 Once successful and merged, run `--ref main -f mode=publish-only` to commit the
 migrated checkpoint and publish. Subsequent scheduled runs reuse it. No changes
-to the R2 or website credentials or schedule are required.
+to the R2 or website credentials are required.
 
 Seasonal publication plots show each historical year as an individual daily trajectory, coloured by decade, with the latest available year highlighted in coral. Incomplete decades show their actual year span and count. Missing observations remain gaps. No historical averaging, range shading or annual-mean overlay is drawn.

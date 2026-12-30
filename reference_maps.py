@@ -35,6 +35,6 @@ def rebuild():
         if prev and prev>str(day):raise ValueError('Spilhaus cached reference is newer than primary SST map')
         map_field(z,'sst-spilhaus.png','Sea surface temperature anomaly | ocean perspective',
                   f'NOAA OISST v2.1 · data {day} · 1991–2020 reference · {provenance}',
-                  np.linspace(-4,4,33),'RdBu_r','°C','spilhaus',reference_period=PERIOD)
+                  np.linspace(-4,4,33),'RdBu_r','°C','spilhaus',reference_period=PERIOD,source='NOAA / NCEI OISST v2.1',observation_date=day)
     print('Rebuilt SST maps against 1991–2020 at',day,flush=True)
 if __name__=='__main__':rebuild()

@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 from figure_style import setup, BG, FG, MUTED, GRID, GOLD, BLUE, RED, TEAL, DECADES
 plt=setup()
-from figure_style import publication_footer, wrap_pixels
+from figure_style import publication_footer, wrap_pixels, static_footer
 from reference_period import STANDARD, LABEL, NATIVE
 import matplotlib.dates as mdates
 from matplotlib.ticker import MaxNLocator
@@ -38,20 +38,14 @@ def canvas(title,subtitle,unit):
     lines=wrap_pixels(f,head,title_pt,'bold')
     details=wrap_pixels(f,subtitle,10.5) if subtitle else ''
     subtitle_y=title_y-(lines.count('\n')+1)*title_pt/72/7*1.25-.025
-    plot_top=min(.79,subtitle_y-(details.count('\n')+1)*10.5/72/7*1.3-.025)
+    plot_top=min(.83,subtitle_y-((details.count('\n')+1)*10.5/72/7*1.3+.025 if details else .005))
     f.subplots_adjust(left=.105,right=.96,bottom=.22,top=plot_top)
     f.text(.105,title_y,lines,fontsize=title_pt,fontweight='bold',ha='left',va='top',linespacing=1.05)
     if details:f.text(.105,subtitle_y,details,fontsize=10.5,color=MUTED,ha='left',va='top')
     ax.set_ylabel(unit,fontsize=12);ax.grid(axis='y',alpha=.6);ax.yaxis.set_major_locator(MaxNLocator(7))
     ax.tick_params(length=5,width=1.1);return f,ax
-def note(f,source,detail,url=None):
-    from urllib.parse import urlsplit
-    domain=urlsplit(url).netloc if url else ''
-    publication_footer(f,[
-        ('DATA: '+source,9.5,FG,'normal'),
-        ('SOURCE: '+domain if domain else '',9, MUTED,'normal'),
-        (detail,8.8,MUTED,'normal'),
-    ])
+def note(f,source,period,reference=None):
+    static_footer(f,source,period,reference=reference,xleft=.105,xright=.96,y=.075)
 def gaps(s,gap_factor=2.1):
     if len(s)<3:return s
     cadence=s.index.to_series().diff().dropna().median()
@@ -70,7 +64,7 @@ def write(f,site,key,meta,caption,date,kind):
             'observation_date':date,'kind':kind,'reference_period':meta.get('reference_period')}
 def timeseries(meta,s,site):
     anomaly=meta['id'] in STANDARD and not meta['id'].endswith('climatology_c')
-    f,ax=canvas(meta['title'],meta['definition'],meta['unit'])
+    f,ax=canvas(meta['title'],'',meta['unit'])
     g=gaps(s,1.1 if meta["id"]=="co2_mlo_daily_ppm" else 2.1)
     if anomaly:
         ax.axhline(0,color=MUTED,lw=.8)
@@ -81,14 +75,14 @@ def timeseries(meta,s,site):
     loc=mdates.AutoDateLocator(minticks=4,maxticks=8);ax.xaxis.set_major_locator(loc);ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(loc))
     ax.margins(x=.015)
     start,end=s.index[0].date().isoformat(),s.index[-1].date().isoformat()
-    reference='  |  Reference: '+LABEL if meta['id'] in STANDARD else ('  |  Native reference: '+NATIVE[meta['id']] if meta['id'] in NATIVE else '')
-    note(f,meta['source'],f'{start} to {end}  |  {meta.get("quality","Published observations")}'+reference,meta.get('source_url'))
-    return write(f,site,meta['id']+'-history',meta,meta['definition']+'. Native observations only; gaps are not interpolated.',end,'history')
+    ref=meta.get('reference_period') or (LABEL if meta['id'] in STANDARD else NATIVE.get(meta['id']))
+    note(f,meta['source'],f'{start} to {end}',ref.replace('1991-2020',LABEL).replace('1993-2012','1993–2012') if ref else None)
+    return write(f,site,meta['id']+'-history',meta,meta['definition']+'. '+meta.get('quality','Published observations')+'; native samples, gaps not interpolated.',end,'history')
 def seasonal(meta,s,site):
     m=matrix(s);years=sorted(m.columns)
     if not years or len(s)<60:return None
     latest=years[-1];x=np.arange(365)
-    f,ax=canvas(meta['title'],f'Individual daily curves by decade · latest available year {latest}',meta['unit'])
+    f,ax=canvas(meta['title']+' · seasonal cycle','',meta['unit'])
     first,last=SEASONAL[meta['id']]
     # Every earlier year is a separate native daily trajectory. Colours are
     # assigned by calendar decade, never by the values or number of years.
@@ -125,16 +119,16 @@ def seasonal(meta,s,site):
     for handle in legend.get_lines():handle.set_alpha(1);handle.set_linewidth(2)
     f.subplots_adjust(bottom=.29)
     end=s.index[-1].date().isoformat()
-    refnote=' | Reference: 1991–2020' if meta['id'] in STANDARD or len(ref.dropna())>200 else ''
-    note(f,meta['source'],f'Latest observation: {end}{refnote} | Feb 29 omitted; no gap filling',meta.get('source_url'))
+    refnote=LABEL if meta['id'] in STANDARD or len(ref.dropna())>200 else None
+    note(f,meta['source'],f'{s.index[0].date().isoformat()} to {end}',refnote)
     meta=dict(meta,title=meta['title']+' · seasonal cycle')
-    return write(f,site,meta['id']+'-seasonal',meta,'Each earlier year is an individual daily line, coloured by its calendar decade. Partial decades are labelled by the actual year span and count. The preceding year is slightly emphasised in its decade colour; coral: most recent available year. Missing dates are not filled. No historical averaging or range shading.',end,'seasonal')
+    return write(f,site,meta['id']+'-seasonal',meta,'Each earlier year is an individual daily line, coloured by its calendar decade. Partial decades are labelled by the actual year span and count. The preceding year is slightly emphasised in its decade colour; coral: most recent available year. Missing dates are not filled; 29 February omitted. No historical averaging or range shading. '+meta['definition']+'. '+meta.get('quality','Published observations')+'.',end,'seasonal')
 
 def research_plot(study,site):
     if not study['experiments']:return None
-    f,ax=canvas(study['diagnostic'],'Equal-weight model means · 5th–95th percentile across models',study['unit'])
+    f,ax=canvas(study['diagnostic'],'',study['unit'])
     colors={'historical':FG,'hist-ghg':RED,'hist-aer':BLUE,'hist-nat':TEAL,'ssp585':GOLD}
-    last=0
+    last=0;first=9999
     for i,(exp,rows) in enumerate(study['experiments'].items()):
         if not rows:continue
         ar=np.array([[int(r[0][:4]),*r[1:4]] for r in rows],float)
@@ -143,27 +137,27 @@ def research_plot(study,site):
         a=pd.DataFrame(ar[:,1:],index=ar[:,0].astype(int)).reindex(range(int(ar[0,0]),int(ar[-1,0])+1))
         ax.fill_between(a.index,a[1].values,a[2].values,color=col,alpha=.13)
         ax.plot(a.index,a[0].values,color=col,label=exp,lw=1.6)
-        last=max(last,int(ar[-1,0]))
+        last=max(last,int(ar[-1,0]));first=min(first,int(ar[0,0]))
     if not last:plt.close(f);return None
     ax.legend(loc='best',fontsize=10)
-    note(f,'CMIP6 / DAMIP · explicitly approved study',str(study['reference'])[:125])
+    note(f,'CMIP6 / DAMIP',f'{first}–{last}')
     meta={'title':study['diagnostic'],'section':'research','source':'CMIP6 / DAMIP'}
     key='study-'+hashlib.sha256(study['study'].encode()).hexdigest()[:12]
-    return write(f,site,key,meta,study['definition']+'; '+study['reference']+'; '+study['calendar'],str(last),'research')
+    return write(f,site,key,meta,study['definition']+'; equal-weight model means and 5th–95th percentile across models; '+study['reference']+'; '+study['calendar'],str(last),'research')
 def rapid_comparison(series,site):
     from figure_style import PURPLE
     wanted=[('rapid_amoc_sv','Depth',BLUE),('rapid_amoc_sigma0_sv','σ₀',TEAL),('rapid_amoc_sigma2_sv','σ₂',PURPLE)]
     by={s['id']:s for s in series}
     if not all(k in by for k,_,_ in wanted):return None
-    f,ax=canvas('RAPID AMOC across coordinate systems','Native monthly observations · no annual smoothing','Sv')
-    last=[]
+    f,ax=canvas('RAPID AMOC across coordinate systems','','Sv')
+    last=[];first=[]
     for k,label,col in wanted:
         s=clean(by[k]['points']);g=gaps(s)
         ax.plot(g.index,g.values,color=col,lw=1.4,label=label)
-        last.append(s.index[-1].date().isoformat())
+        last.append(s.index[-1].date().isoformat());first.append(s.index[0].date().isoformat())
     ax.legend(loc='upper right',ncol=3)
-    note(f,'RAPID-MOCHA-WBTS','Coordinate-specific maxima; not independent observing arrays.')
-    return write(f,site,'rapid-coordinate-comparison',{'title':'RAPID AMOC · depth and density coordinates','section':'circulation','source':'RAPID-MOCHA-WBTS'},'Native monthly curves; σ₀ and σ₂ use distinct main-cell thresholds.',min(last),'comparison')
+    note(f,'RAPID-MOCHA-WBTS',f'{min(first)} to {max(last)}')
+    return write(f,site,'rapid-coordinate-comparison',{'title':'RAPID AMOC · depth and density coordinates','section':'circulation','source':'RAPID-MOCHA-WBTS'},'Native monthly curves; σ₀ and σ₂ use distinct main-cell thresholds. Coordinate-specific maxima are not independent observing arrays.',min(last),'comparison')
 
 def create_figures(series,research,site):
     result=[]
