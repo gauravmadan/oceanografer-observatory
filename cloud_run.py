@@ -20,6 +20,10 @@ def redact(s):
 def diagnostic(label,raw):
     p=STATE/'cloud-diagnostics.txt';STATE.mkdir(exist_ok=True)
     with p.open('a',encoding='utf-8') as f:f.write('\n=== '+label+' ===\n'+redact(raw[-120_000:])+'\n')
+def climate_failures(raw):
+    """Extract only allowlisted feed names and safe error categories."""
+    pattern=r'CLIMATE_FAILURE (gistemp|co2|nino|ohc-global|ohc-atlantic) (http-[1-5][0-9]{2}|http-error|timeout|network-error|certificate-error|archive-validation|collector-error)'
+    return [m.groups() for line in raw.splitlines() if (m:=re.fullmatch(pattern,line))]
 def run(label,argv,timeout):
     print('Starting',label,flush=True)
     started=time.monotonic()
@@ -38,6 +42,9 @@ def run(label,argv,timeout):
     diagnostic(label,raw+('\nCloud job timed out' if timed_out else ''))
     if rc and label in ('Standardize 1991–2020 reference','Rebuild reference-dependent maps'):
         print(redact(raw[-6000:]),flush=True)
+    if rc and label=='climate':
+        for feed,category in climate_failures(raw):
+            print(f'::warning title=Climate source check failed::{feed}: {category}. See private diagnostics for details.',flush=True)
     print(f'{label}: '+('OK' if rc==0 else f'FAILED (exit {rc})')+f' ({time.monotonic()-started:.0f}s)',flush=True)
     return rc
 def choose(cfg,mode,day=None,schedule=None):
@@ -47,6 +54,9 @@ def choose(cfg,mode,day=None,schedule=None):
     if mode=='argo-only':
         if 'argo' not in enabled:raise ValueError('Argo collector is not enabled')
         return ['argo']
+    if mode=='climate-only':
+        if 'climate' not in enabled:raise ValueError('Climate collector is not enabled')
+        return ['climate']
     if mode=='operational':enabled=[x for x in enabled if x not in HISTORY]
     elif mode=='historical':enabled=[x for x in enabled if x in HISTORY]
     elif mode=='auto' and (day.weekday()!=0 or (schedule if schedule is not None else os.environ.get('OBSERVATORY_SCHEDULE'))=='0 18 * * *'):enabled=[x for x in enabled if x not in HISTORY]
@@ -78,7 +88,7 @@ def validate(website):
     print(f'Coverage guard passed: {len(snap["series"])} series, {len(snap.get("maps",[]))} maps, {len(snap.get("figures",[]))} figures',flush=True)
     return len(snap['series'])
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--mode',choices=['validate','operational','historical','full','auto','publish-only','argo-only'],required=True);ap.add_argument('--website',type=Path,required=True);a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--mode',choices=['validate','operational','historical','full','auto','publish-only','argo-only','climate-only'],required=True);ap.add_argument('--website',type=Path,required=True);a=ap.parse_args()
     cfg=config(ROOT/'config.json');fail=[];skipped=[]
     if a.mode!='validate':
         (STATE/'cloud-diagnostics.txt').unlink(missing_ok=True)

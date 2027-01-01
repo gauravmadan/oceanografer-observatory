@@ -3,10 +3,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Validate (read-only), update operational/history, Argo only, full update, or publish existing checkpoint"
+        description: "Validate (read-only), update operational/history, Argo or climate only, full update, or publish existing checkpoint"
         type: choice
         default: validate
-        options: [validate, operational, historical, full, publish-only, argo-only]
+        options: [validate, operational, historical, full, publish-only, argo-only, climate-only]
   schedule:
     - cron: '0 6 * * *'
     - cron: '0 18 * * *'
@@ -50,6 +50,7 @@ jobs:
           python test_reference_period.py
           python test_static_layout.py
           python test_cloud_state.py
+          python test_climate_resilience.py
           python test_two_segment.py
           node test_upgrade_frontend.js
       - name: Read current public website

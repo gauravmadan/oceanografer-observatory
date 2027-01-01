@@ -4,13 +4,18 @@ import argparse
 import csv
 import datetime as dt
 import fcntl
+import http.client
 import io
 import math
 import os
 from pathlib import Path
 import re
+import ssl
 import sys
+import time
+import urllib.error
 import urllib.request
+from email.utils import parsedate_to_datetime
 
 ROOT = Path(__file__).resolve().parent
 UTC = dt.timezone.utc
@@ -181,6 +186,57 @@ def fetch(url):
         raise ValueError("Unexpectedly large file.")
     return body.decode("utf-8-sig")
 
+def failure_category(error):
+    """A safe, bounded classification for workflow logs (no exception text)."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f"http-{error.code}" if 100 <= error.code <= 599 else "http-error"
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "certificate-error"
+    if isinstance(reason, TimeoutError):
+        return "timeout"
+    if isinstance(error, (urllib.error.URLError, ConnectionError, http.client.IncompleteRead)):
+        return "network-error"
+    if isinstance(error, ValueError):
+        return "archive-validation"
+    return "collector-error"
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 425, 429) or 500 <= error.code <= 599
+    return failure_category(error) in ("timeout", "network-error")
+
+def retry_delay(error, backoff):
+    """Respect Retry-After; do not retry in this run if asked to wait >60s."""
+    if isinstance(error, urllib.error.HTTPError) and error.headers:
+        retry = error.headers.get("Retry-After")
+        if retry:
+            try:
+                seconds = int(retry)
+            except ValueError:
+                try:
+                    when = parsedate_to_datetime(retry)
+                    seconds = math.ceil((when - dt.datetime.now(UTC)).total_seconds())
+                except (ValueError, TypeError, OverflowError):
+                    seconds = 0
+            return max(backoff, seconds)
+    return backoff
+
+def download_with_retry(feed, operation):
+    """Retry transient transport failures, never parser or database failures."""
+    delays = (10, 30)
+    for attempt in range(len(delays) + 1):
+        try:
+            return operation()
+        except Exception as error:
+            if attempt == len(delays) or not transient(error):
+                raise
+            delay = retry_delay(error, delays[attempt])
+            if delay > 60:
+                raise
+            print(f"{feed}: {failure_category(error)}; retry in {delay}s", flush=True)
+            time.sleep(delay)
+
 def main():
     from common import store_rows,status,atomic,DATA
     p=argparse.ArgumentParser(description=__doc__)
@@ -192,10 +248,11 @@ def main():
             from http_fresh import check,commit,coverage,db_signature
             path=DATA/'climate-archives'/f'{feed}.txt'
             if a.input or a.dry_run:
-                body=a.input.read_text() if a.input else fetch(URLS[feed])
+                body=a.input.read_text() if a.input else download_with_retry(feed, lambda: fetch(URLS[feed]))
                 raw=meta=None
             else:
-                raw,meta=check(URLS[feed],path,4_000_000,coverage(EXPECTED[feed],EXPECTED[feed]),series=EXPECTED[feed])
+                ready=coverage(EXPECTED[feed],EXPECTED[feed])
+                raw,meta=download_with_retry(feed, lambda: check(URLS[feed],path,4_000_000,ready,series=EXPECTED[feed]))
                 if raw is None:
                     detail='HTTP/cache unchanged; retained validated archive'
                     status(feed,True,detail);print(feed,detail,flush=True);continue
@@ -210,6 +267,7 @@ def main():
             print(feed,detail,flush=True)
         except Exception as e:
             failed.append(feed);print(feed,'FAILED:',e,flush=True)
+            print(f"CLIMATE_FAILURE {feed} {failure_category(e)}", flush=True)
             if not a.dry_run:status(feed,False,e)
     return int(bool(failed))
 if __name__=='__main__':sys.exit(main())
